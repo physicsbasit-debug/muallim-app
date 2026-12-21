@@ -294,3 +294,15 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 
 .gm{display:flex;flex-direction:column;gap:4px}
 .seg.rt button{min-height:40px;font-size:14px;border-width:1.5px}
+
+.ttg{display:flex;flex-direction:column;gap:3px;direction:rtl}
+.ttr{display:grid;grid-template-columns:50px repeat(8,minmax(0,1fr));gap:3px}
+.ttd{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;background:var(--selbg,#eef);border-radius:8px;padding:2px}
+.ttc{min-height:48px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;text-align:center;direction:ltr}
+.ttph{flex-direction:column;min-height:40px;gap:0;background:var(--selbg,#eef);font-size:13px}.ttph span{font-size:8px;font-weight:600;opacity:.7}
+.ttcell{background:#fff;border:1px solid rgba(0,0,0,.1);color:var(--ink);padding:0}
+.ttcell.on{background:#f1f4fb;border-inline-start:5px solid var(--acc)}
+.ttcell.unk{background:#fff4cf;border-color:#d9a400}.ttcell small{font-size:9px;line-height:1.1}
+.tt-today .ttd{background:var(--acc);color:#fff}
+.btn.sel{outline:3px solid var(--acc)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}

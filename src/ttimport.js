@@ -26,9 +26,19 @@ export function periodOf(text) {
   return null;
 }
 export function classToken(text) { const m = normAr(text).match(/(\d{1,2})\s*[\/\-_.\\|]\s*(\d{1,2})/); return m ? +m[1] + '/' + +m[2] : null; }
+const GR = [[/ثامن/, 8], [/تاسع/, 9], [/عاشر/, 10], [/حادي\s*عشر/, 11], [/ثاني\s*عشر/, 12], [/سابع/, 7], [/سادس/, 6]];
+// "9-4" / "9/4" / "التاسع أساسي/4" / "9 أ" -> "9/4" (grade/section) when both can be found
+export function classKey(text) {
+  const t = normAr(text); const tok = classToken(text); if (tok) return tok;
+  let g = null; for (const [re, n] of GR) if (re.test(t)) { g = n; break; }
+  const nums = (t.match(/\d{1,2}/g) || []).map(Number);
+  if (g == null && nums.length >= 2) return nums[0] + '/' + nums[nums.length - 1];
+  if (g != null && nums.length) return g + '/' + nums[nums.length - 1];
+  return null;
+}
 export function matchClass(text, classes) {
-  const tok = classToken(text); const flat = normAr(text).replace(/\s+/g, '');
-  return classes.find((c) => { const k = classToken(c.name); return (tok && k && tok === k) || normAr(c.name).replace(/\s+/g, '') === flat; }) || null;
+  const k = classKey(text); const flat = normAr(text).replace(/\s+/g, '');
+  return classes.find((c) => { const kc = classKey(c.name); return (k && kc && k === kc) || normAr(c.name).replace(/\s+/g, '') === flat; }) || null;
 }
 // ---- Excel: grid with days as columns (periods in rows) or days as rows (periods in columns)
 export function parseTimetableXlsx(buf) {

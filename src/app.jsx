@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
-import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass } from './ttimport.js';
+import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass, classKey } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
 
 const P = {
@@ -223,10 +223,7 @@ function Timetable({ go, notify, settings }) {
   return <><Top title="الجدول الدراسي" sub="حصصك الأسبوعية" back={() => go('today')} />
     <div class="body">
       {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div> : <>
-        <div class="seg" style="grid-template-columns:repeat(5,1fr)" role="tablist" aria-label="أيام الأسبوع">{DAYS.map((d, i) => <button key={d} class="press" aria-pressed={day === i} onClick={() => setDay(i)} style="font-size:14px">{d}</button>)}</div>
-        <section class="card" style="gap:8px" aria-label={'حصص ' + DAYS[day]}>{times.map((t, i) => { const n = i + 1; const cur = tt[day + '-' + n] || '';
-          return <label key={n} class="row" style="gap:10px"><span style="min-width:92px"><b>الحصة {n}</b><span class="muted" style="display:block;margin:0;font-size:12px">{t.s} – {t.e}</span></span>
-            <select class="grow" style="min-height:44px" aria-label={'شعبة الحصة ' + n} value={String(cur)} onChange={(e) => setCell(n, e.target.value)}><option value="">— فارغة —</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>; })}</section>
+        <TTGrid tt={tt} classes={classes} times={times} onSet={(d, n, v) => { const t = { ...tt }; if (v) t[d + '-' + n] = +v; else delete t[d + '-' + n]; setSetting('timetable', t); }} />
         <input ref={xl} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onXl} /><input ref={im} type="file" accept="image/*" hidden onChange={onImg} />
         <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => xl.current.click()}><Icon d={P.down} size={20} /><span>استيراد من Excel</span></button><button class="btn alt sm press grow" onClick={() => im.current.click()}><Icon d={P.down} size={20} /><span>استيراد من صورة</span></button></div>
         <button class="btn alt sm press" onClick={() => setEdT(true)}><Icon d={P.clock} size={20} /><span>تعديل أوقات الحصص</span></button>
@@ -240,19 +237,32 @@ function Timetable({ go, notify, settings }) {
     {busy && <Sheet onClose={() => {}}><h2 class="h2">جارٍ قراءة الصورة…</h2><div class="pickbar" aria-hidden="true"><i style={'width:' + Math.round((busy.p || 0) * 100) + '%'} /></div><div class="muted" style="margin:0">قد يستغرق الأمر دقيقة. تحتاج هذه الخطوة إلى اتصال بالإنترنت.</div></Sheet>}
     {imp && <TTImport res={imp} classes={classes} close={() => setImp(null)} notify={notify} />}</>;
 }
+function shortName(c) { return classKey(c.name) || (c.name.length > 5 ? c.name.slice(0, 5) : c.name); }
+function TTGrid({ tt, classes, times, onSet, un = {}, today }) {
+  const [pick, setPick] = useState(null); const byId = Object.fromEntries(classes.map((c, i) => [c.id, { c, col: COL[i % COL.length] }]));
+  return <><div class="ttg" role="table" aria-label="الجدول الأسبوعي">
+    <div class="ttr ttrh" role="row"><div class="ttd" role="columnheader" /><>{times.map((t, i) => <div key={i} class="ttc ttph" role="columnheader"><b>{i + 1}</b><span>{t.s}</span></div>)}</></div>
+    {DAYS.map((dn, d) => <div key={d} class={'ttr' + (today === d ? ' tt-today' : '')} role="row"><div class="ttd" role="rowheader">{dn}</div>
+      {times.map((_, i) => { const n = i + 1, k = d + '-' + n, v = tt[k], o = v && byId[v]; const u = !o && un[k];
+        return <button key={n} role="cell" class={'ttc ttcell press' + (o ? ' on' : '') + (u ? ' unk' : '')} style={o ? 'border-inline-start-color:' + o.col : ''} aria-label={dn + ' الحصة ' + n + (o ? ' ' + o.c.name : ' فارغة')} onClick={() => setPick({ d, n })}>{o ? shortName(o.c) : (u ? <small>{u}</small> : '')}</button>; })}</div>)}
+  </div>
+  {pick && <Sheet onClose={() => setPick(null)}><h2 class="h2">{DAYS[pick.d]} — الحصة {pick.n}</h2>
+    <div class="grid2">{classes.map((c) => <button key={c.id} class={'btn alt press' + (tt[pick.d + '-' + pick.n] === c.id ? ' sel' : '')} onClick={() => { onSet(pick.d, pick.n, c.id); setPick(null); }}>{c.name}</button>)}</div>
+    <button class="btn alt press" onClick={() => { onSet(pick.d, pick.n, null); setPick(null); }}>إفراغ الحصة</button></Sheet>}</>;
+}
 function TTImport({ res, classes, close, notify }) {
-  const init = (() => { const m = {}, un = {}; res.cells.forEach((c) => { const k = c.d + '-' + c.p; const cl = matchClass(c.text, classes); if (cl) { if (!m[k]) m[k] = cl.id; } else if (!un[k]) un[k] = c.text; }); return { m, un }; })();
-  const [draft, setDraft] = useState(init.m); const un = init.un; const [day, setDay] = useState(() => { const d = res.cells.map((c) => c.d).sort()[0]; return d == null ? 0 : d; });
-  const set = (n, v) => { const t = { ...draft }; if (v) t[day + '-' + n] = +v; else delete t[day + '-' + n]; setDraft(t); };
+  const un0 = {}; const init = {}; res.cells.forEach((c) => { const k = c.d + '-' + c.p; const cl = matchClass(c.text, classes); if (cl) { if (!init[k]) init[k] = cl.id; } else if (!un0[k]) un0[k] = c.text; });
+  const [draft, setDraft] = useState(init); const [un, setUn] = useState(un0); const times = DEF_TIMES;
   const nUn = Object.keys(un).filter((k) => !draft[k]).length; const total = Object.keys(draft).length;
+  const names = [...new Set(Object.keys(un).filter((k) => !draft[k]).map((k) => classKey(un[k]) || un[k]))];
+  async function makeClasses() { const d = { ...draft }; for (const nm of names) { const id = await db.classes.add({ name: nm }); Object.keys(un).forEach((k) => { if (!d[k] && (classKey(un[k]) || un[k]) === nm) d[k] = id; }); } setDraft(d); setUn({}); notify('أُنشئت ' + names.length + ' شعبة، أضف طلابها من «الصفوف»'); }
   async function apply() { await setSetting('timetable', draft); notify('طُبّق الجدول المستورد (' + total + ' حصة)'); close(); }
+  const cl = useLive(() => db.classes.toArray(), [draft], classes);
   return <Sheet onClose={close}><h2 class="h2">مراجعة الجدول المستورد</h2>
-    <div class="muted" style="margin:0">عُرفت {total} حصة{nUn > 0 ? '، و' + nUn + ' خانة قُرئ فيها نص لا يطابق شعبة (ظاهرة بعبارة «قُرئ»)' : ''}. صحّح أو أكمل ما ينقص ثم اضغط تطبيق.</div>
-    {res.note && <div class="card" style="padding:10px;background:var(--lab,var(--selbg));font-size:14px">{res.note}</div>}
-    <div class="seg" style="grid-template-columns:repeat(5,1fr)" role="tablist" aria-label="أيام الأسبوع">{DAYS.map((d, i) => <button key={d} class="press" aria-pressed={day === i} onClick={() => setDay(i)} style="font-size:13px">{d}</button>)}</div>
-    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => { const k = day + '-' + n; return <label key={n} class="row" style="gap:8px"><span style="min-width:62px;font-weight:800">الحصة {n}</span>
-      <select class="grow" style="min-height:44px" aria-label={'شعبة الحصة ' + n} value={String(draft[k] || '')} onChange={(e) => set(n, e.target.value)}><option value="">— فارغة —</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-      {un[k] && !draft[k] && <span class="chip k-su">قُرئ: {un[k]}</span>}</label>; })}
+    <div class="muted" style="margin:0">عُرفت {total} حصة{nUn > 0 ? '، وبقيت ' + nUn + ' خانة بلا شعبة مطابقة (بلون أصفر). اضغط الخانة لاختيار الشعبة' : ''}.</div>
+    {res.note && <div class="card" style="padding:10px;font-size:14px">{res.note}</div>}
+    <TTGrid tt={draft} classes={cl} times={times} un={un} onSet={(d, n, v) => { const t = { ...draft }; if (v) t[d + '-' + n] = +v; else delete t[d + '-' + n]; setDraft(t); }} />
+    {nUn > 0 && <button class="btn alt press" onClick={makeClasses}>إنشاء الشعب غير الموجودة ({names.join('، ')})</button>}
     <div class="muted" style="margin:0;font-size:13px">التطبيق يحلّ محل جدولك الحالي بالكامل.</div>
     <button class="btn press" disabled={total === 0} onClick={apply}>تطبيق على الجدول</button></Sheet>;
 }
