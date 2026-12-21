@@ -306,3 +306,10 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .tt-today .ttd{background:var(--acc);color:#fff}
 .btn.sel{outline:3px solid var(--acc)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.evbar{position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:16px;background:var(--sf);border:1px solid var(--cb);box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.evrow{display:flex;gap:6px;flex-wrap:wrap}
+
+.evbar{gap:6px;padding:8px}
+.evrow{flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.evrow::-webkit-scrollbar{display:none}
+.evbar .tag{min-height:38px;padding:0 10px;font-size:13px;flex:0 0 auto;white-space:nowrap}
