@@ -1,0 +1,408 @@
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { liveQuery } from 'dexie';
+import { db, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
+import { parseWorkbook, templateBlob, xlsxBlob } from './excel.js';
+
+const P = {
+  cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', users: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2 20a7 7 0 0114 0M17 4.5a3.5 3.5 0 010 6.5M19 20a6 6 0 00-3-5.2',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  back: 'M15 5l-7 7 7 7', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', clock: 'M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z',
+  play: 'M7 4l13 8-13 8z', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', alert: 'M12 8v5M12 16.5v.01M12 3a9 9 0 100 18 9 9 0 000-18z', book: 'M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11', doc: 'M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'
+};
+const Icon = ({ d, size = 24, sw = 2 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>;
+const AV = [['#0A4F4A', '#D3EBE8'], ['#1B4B9B', '#DCE7FA'], ['#7A4A00', '#FBE6C4'], ['#8F2236', '#F8DCE0'], ['#4B3396', '#E6DFF7'], ['#14623A', '#D9F0DF']];
+const AVD = [['#9FE0D8', '#12403C'], ['#AFC8FF', '#1B2C52'], ['#F5CE8B', '#43300C'], ['#FFB8C4', '#4A1824'], ['#CDBEFF', '#2F2459'], ['#A6E3BC', '#123524']];
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+function Avatar({ name, id, size = 48 }) {
+  const c = (isDark() ? AVD : AV)[Math.abs(id || 0) % 6];
+  return <span class="av" aria-hidden="true" style={'width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.38) + 'px;color:' + c[0] + ';background:' + c[1]}>{name.trim().slice(0, 2)}</span>;
+}
+const cnt = (n) => (n === 1 ? 'طالب واحد' : n === 2 ? 'طالبان' : n <= 10 ? n + ' طلاب' : n + ' طالبًا');
+const cnt2 = (n) => (n === 1 ? 'تقويم واحد' : n === 2 ? 'تقويمين' : n <= 10 ? n + ' تقويمات' : n + ' تقويمًا');
+const short = (n) => n.trim().split(/\s+/).slice(0, 2).join(' ');
+const norm = (x) => x.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, '');
+function useLive(fn, deps = [], init) {
+  const [v, setV] = useState(init);
+  useEffect(() => { const s = liveQuery(fn).subscribe({ next: setV, error: () => {} }); return () => s.unsubscribe(); }, deps);
+  return v;
+}
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const dateLabel = () => new Date().toLocaleDateString('ar-OM-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
+
+
+async function exportClassExcel(cid, th) {
+  const cls = await db.classes.get(cid); const students = await db.students.where('classId').equals(cid).sortBy('id');
+  const ass = (await db.assessments.where('classId').equals(cid).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
+  const hws = await db.assignments.where('classId').equals(cid).toArray(); const hid = new Set(hws.map((x) => x.id));
+  const sc = ass.length ? await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray() : []; const by = {}; sc.forEach((x) => { by[x.studentId + '|' + x.assessmentId] = x.score; });
+  const aob = await db.attendance.toArray(); const sessIds = new Set((await db.sessions.where('classId').equals(cid).toArray()).map((s) => s.id));
+  const subs = (await db.submissions.toArray()).filter((s) => hid.has(s.assignmentId) && s.done); const evs = await db.evals.toArray();
+  const head = ['#', 'الاسم', 'حاضر', 'غائب', 'متأخر', 'واجبات مسلّمة', ...ass.map((x) => x.title + ' (من ' + x.max + ')'), 'المتوسط %', 'التصنيف', 'تقييم إيجابي', 'تقييم سلبي'];
+  const rows = students.map((s, i) => {
+    const at = aob.filter((x) => x.studentId === s.id && sessIds.has(x.sessionId)); const p = ass.filter((x) => by[s.id + '|' + x.id] != null).map((x) => (by[s.id + '|' + x.id] / x.max) * 100); const c = classify(p, th); const ev = evs.filter((x) => x.studentId === s.id);
+    return [i + 1, s.name, at.filter((x) => x.status === 0).length, at.filter((x) => x.status === 1).length, at.filter((x) => x.status === 2).length, subs.filter((x) => x.studentId === s.id).length + ' من ' + hws.length, ...ass.map((x) => (by[s.id + '|' + x.id] != null ? by[s.id + '|' + x.id] : '')), c ? c.mean : '', c ? KIND[c.k][0] : '', ev.filter((x) => x.type === 'p').length, ev.filter((x) => x.type === 'n').length];
+  });
+  download(xlsxBlob('الشعبة ' + cls.name, [head, ...rows], [5, 28, 8, 8, 8, 14, ...ass.map(() => 16), 11, 14, 11, 11]), 'تقرير-الشعبة-' + cls.name.replace(/[^\w\u0600-\u06FF-]+/g, '-') + '-' + todayISO() + '.xlsx');
+}
+function buildReport(kind, name, gender, d) {
+  const first = name.trim().split(/\s+/)[0]; const f = gender === 'f'; const word = f ? 'الطالبة' : 'الطالب';
+  const tot = d.att.length; const pr = d.att.filter((a) => a.status === 0).length, ab = d.att.filter((a) => a.status === 1).length, la = d.att.filter((a) => a.status === 2).length;
+  const np = d.evs.filter((e) => e.type === 'p'), nn = d.evs.filter((e) => e.type === 'n');
+  const top = (arr) => { const m = {}; arr.forEach((e) => { m[e.label] = (m[e.label] || 0) + 1; }); return Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 3).map((x) => x[0]).join('، '); };
+  const L = [];
+  if (kind === 'parent') L.push('السلام عليكم ورحمة الله وبركاته، ولي أمر ' + word + ' ' + name + '.', 'أفيدكم بمتابعة ' + (f ? 'ابنتكم' : 'ابنكم') + ' ' + first + ' في مادة الفيزياء:');
+  else L.push('تقرير متابعة ' + word + ': ' + name + ' (الشعبة ' + d.cls + ')');
+  if (d.cl) L.push('• المستوى: ' + KIND[d.cl.k][0] + ' بمتوسط ' + d.cl.mean + '%، وهو ' + TREND[d.cl.tr] + '.');
+  if (d.cl && d.cl.k === 'su' || d.cl && d.cl.k === 're') L.push('• ' + (kind === 'parent' ? 'نحتاج لتعاونكم في المراجعة المنزلية لرفع مستواه.' : 'يُنصح بخطة دعم وتقوية.').replace('مستواه', f ? 'مستواها' : 'مستواه'));
+  if (tot) L.push('• الحضور: حضر ' + pr + ' من ' + tot + ' حصة، وغاب ' + ab + '، وتأخّر ' + la + '.');
+  if (d.hw) L.push('• الواجبات: سلّم ' + d.sub + ' من ' + d.hw + '.');
+  if (np.length) L.push('• ما يُحمد له: ' + top(np) + '.');
+  if (nn.length) L.push('• ما يحتاج إلى تحسين: ' + top(nn) + '.');
+  if (L.length <= 2) L.push('لا توجد بيانات مسجّلة كافية بعد لإعداد التقرير.');
+  if (kind === 'parent') L.push('شاكرين لكم حسن تعاونكم.', 'معلم المادة'); 
+  return L.join('\n');
+}
+
+function Top({ title, sub, back, right }) {
+  return <div class="top">{back && <button class="iconbtn press" aria-label="رجوع" onClick={back}><span style="transform:scaleX(-1);display:flex"><Icon d={P.back} sw={2.2} /></span></button>}
+    <div class="grow"><h1>{title}</h1>{sub && <div class="sub">{sub}</div>}</div>{right}</div>;
+}
+function Sheet({ children, onClose }) {
+  return <div class="sheet" onClick={(e) => e.target === e.currentTarget && onClose()}><div role="dialog" aria-modal="true">{children}</div></div>;
+}
+
+/* ---------------- Today ---------------- */
+function Today({ go, settings }) {
+  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  const needs = useLive(async () => {
+    const students = await db.students.toArray(); const cl = Object.fromEntries((await db.classes.toArray()).map((c) => [c.id, c.name]));
+    const d = new Date(); d.setDate(d.getDate() - 14); const p = (n) => String(n).padStart(2, '0'); const since = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    const neg = {}; (await db.evals.where('date').aboveOrEqual(since).toArray()).filter((e) => e.type === 'n').forEach((e) => { neg[e.studentId] = (neg[e.studentId] || 0) + 1; });
+    const sk = Object.fromEntries((await db.sessions.toArray()).map((s) => [s.id, s.date + '|' + String(s.period).padStart(2, '0')]));
+    const by = {}; (await db.attendance.toArray()).forEach((a) => { (by[a.studentId] = by[a.studentId] || []).push({ k: sk[a.sessionId] || '', s: a.status }); });
+    const out = [];
+    for (const st of students) {
+      const rec = (by[st.id] || []).sort((a, b) => (a.k < b.k ? 1 : -1)).slice(0, 5); const abs = rec.filter((r) => r.s === 1).length; const why = [];
+      if ((neg[st.id] || 0) >= 2) why.push(neg[st.id] + ' تقييمات سلبية في آخر أسبوعين');
+      if (abs >= 2) why.push('غاب ' + abs + ' من آخر ' + rec.length + ' حصص');
+      if (why.length) out.push({ st, cls: cl[st.classId], why });
+    }
+    return out.sort((a, b) => b.why.length - a.why.length).slice(0, 5);
+  }, [], []);
+  const name = settings.teacherName;
+  return <>
+    <div class="top" style="flex-direction:column;align-items:stretch;gap:6px"><div class="row"><h1 class="grow" style="margin:0;font-size:26px;font-weight:800">{name ? 'أهلًا أستاذ ' + name : 'أهلًا بك'}</h1><button class="iconbtn press" aria-label="الإعدادات" onClick={() => go('settings')}><Icon d={P.more} sw={3} /></button></div><div class="sub">{dateLabel()}</div>
+      <button class="field press" onClick={() => go('search')} style="margin-top:6px;text-align:start"><Icon d={P.search} size={22} sw={2.2} /><span style="font-size:16px;font-weight:700">ابحث عن طالب باسمه</span></button></div>
+    <div class="body">
+      {classes.length === 0 ? <div class="card"><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
+        : <div style="display:flex;flex-direction:column;gap:10px"><h2 class="h2">ابدأ حصة</h2>
+          {classes.map((c) => <button key={c.id} class="card press" onClick={() => go('session', { classId: c.id })} style="flex-direction:row;align-items:center;text-align:start;min-height:76px"><div class="grow"><div style="font-size:22px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div><span class="btn acc sm" style="pointer-events:none"><Icon d={P.play} size={18} /> ابدأ</span></button>)}</div>}
+      <section style="display:flex;flex-direction:column;gap:10px"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
+        {needs.length === 0 ? <div class="card"><span class="muted" style="margin:0">لا توجد مؤشرات بعد. تظهر هنا أسماء من تتكرر غيباتهم أو تقييماتهم السلبية حين تسجّل حصصًا.</span></div>
+          : needs.map((n) => <button key={n.st.id} class="card press" onClick={() => go('student', { id: n.st.id })} style="flex-direction:row;align-items:center;text-align:start"><Avatar name={n.st.name} id={n.st.id} /><div class="grow"><div style="font-size:17px;font-weight:800">{short(n.st.name)}</div><div class="muted">{n.cls} · {n.why.join('، ')}</div></div></button>)}</section>
+    </div></>;
+}
+
+/* ---------------- Classes + import ---------------- */
+function Classes({ go, notify }) {
+  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  const [preview, setPreview] = useState(null); const [del, setDel] = useState(null); const [adding, setAdding] = useState(null); const [nm, setNm] = useState('');
+  const fileRef = useRef();
+  async function onFile(e) {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const res = parseWorkbook(await f.arrayBuffer(), f.name.replace(/\.[^.]+$/, '')); if (!res.length) { notify('لم أجد أسماء طلاب في الملف'); return; } setPreview(res); }
+    catch (err) { notify('تعذّرت قراءة الملف'); }
+  }
+  async function confirmImport() {
+    let added = 0;
+    for (const c of preview) {
+      const name = c.name.trim(); if (!name) continue;
+      let cls = await db.classes.where('name').equals(name).first(); const cid = cls ? cls.id : await db.classes.add({ name });
+      const have = new Set((await db.students.where('classId').equals(cid).toArray()).map((s) => s.name));
+      for (const s of c.students) if (!have.has(s)) { await db.students.add({ classId: cid, name: s }); added++; }
+    }
+    setPreview(null); notify(added ? 'أُضيف ' + cnt(added) : 'لا أسماء جديدة، كلها موجودة');
+  }
+  async function delClass(c) {
+    await db.transaction('rw', db.classes, db.students, db.sessions, db.attendance, db.evals, db.assignments, db.submissions, db.assessments, db.scores, async () => {
+      const sids = (await db.students.where('classId').equals(c.id).toArray()).map((s) => s.id);
+      const ses = (await db.sessions.where('classId').equals(c.id).toArray()).map((s) => s.id);
+      await db.evals.where('studentId').anyOf(sids).delete(); await db.attendance.where('sessionId').anyOf(ses).delete();
+      await db.sessions.where('classId').equals(c.id).delete();
+      const as = (await db.assignments.where('classId').equals(c.id).toArray()).map((x) => x.id); const ms = (await db.assessments.where('classId').equals(c.id).toArray()).map((x) => x.id);
+      await db.submissions.where('assignmentId').anyOf(as).delete(); await db.assignments.where('classId').equals(c.id).delete(); await db.scores.where('assessmentId').anyOf(ms).delete(); await db.assessments.where('classId').equals(c.id).delete(); await db.students.where('classId').equals(c.id).delete(); await db.classes.delete(c.id);
+    }); setDel(null); notify('حُذفت الشعبة');
+  }
+  async function addStudent(c) { const n = nm.trim(); if (n.length < 2) return; await db.students.add({ classId: c.id, name: n }); setNm(''); setAdding(null); notify('أُضيف ' + n); }
+  return <>
+    <Top title="الصفوف" sub="قوائمك أنت، وتبقى على هاتفك" />
+    <div class="body">
+      <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" onChange={onFile} hidden />
+      <button class="btn press" onClick={() => fileRef.current.click()}><Icon d={P.down} size={22} sw={2.2} /><span>استيراد قائمة من Excel</span></button>
+      <button class="btn alt sm press" onClick={() => download(templateBlob(), 'نموذج-قائمة-طلاب.xlsx')}>تنزيل نموذج Excel جاهز</button>
+      {classes.map((c) => <div key={c.id} class="card">
+        <div class="row"><div class="grow"><div style="font-size:24px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div>
+          <button class="btn acc sm press" onClick={() => go('session', { classId: c.id })}><Icon d={P.play} size={18} /> حصة</button></div>
+        {adding === c.id ? <div class="row"><label class="field grow" style="min-height:52px"><input aria-label="اسم الطالب" placeholder="اسم الطالب" value={nm} onInput={(e) => setNm(e.target.value)} /></label><button class="btn sm press" onClick={() => addStudent(c)}>إضافة</button></div>
+          : <div class="row"><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + c.name} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
+      </div>)}
+      {classes.length === 0 && <p class="muted">لا شعب بعد. الملف يكفي أن يحوي عمودًا باسم «الاسم»، ويمكن إضافة عمود «الشعبة» لاستيراد عدة شعب معًا.</p>}
+    </div>
+    {preview && <Sheet onClose={() => setPreview(null)}><h2 class="h2">تأكيد الاستيراد</h2><p class="muted" style="margin:0">راجع الأسماء قبل الإضافة. يمكنك تعديل اسم الشعبة.</p>
+      {preview.map((c, i) => <div key={i} class="card"><label class="field" style="min-height:52px"><input aria-label="اسم الشعبة" value={c.name} onInput={(e) => { const p = preview.slice(); p[i] = { ...c, name: e.target.value }; setPreview(p); }} /></label>
+        <div class="muted">{cnt(c.students.length)}: {c.students.slice(0, 4).map(short).join('، ')}{c.students.length > 4 ? '…' : ''}</div></div>)}
+      <button class="btn press" onClick={confirmImport}>تأكيد وإضافة</button><button class="btn alt sm press" onClick={() => setPreview(null)}>إلغاء</button></Sheet>}
+    {del && <Sheet onClose={() => setDel(null)}><h2 class="h2">حذف الشعبة {del.name}؟</h2><p class="muted" style="margin:0">سيُحذف طلابها وحضورهم وتقييماتهم من هذا الهاتف، ولا يمكن التراجع.</p>
+      <button class="btn press" style="background:var(--re-f);color:#fff" onClick={() => delClass(del)}>نعم، احذف</button><button class="btn alt sm press" onClick={() => setDel(null)}>إلغاء</button></Sheet>}
+  </>;
+}
+
+/* ---------------- Session ---------------- */
+const ST = [['حاضر', P.check], ['غائب', P.x], ['متأخر', P.clock]];
+function Session({ classId, go, notify, settings }) {
+  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  if (!classId) return <>
+    <Top title="الحصة" sub="اختر الشعبة" /><div class="body">
+      {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>
+        : classes.map((c) => <button key={c.id} class="card press" onClick={() => go('session', { classId: c.id })} style="flex-direction:row;align-items:center;text-align:start"><div class="grow"><div style="font-size:22px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div></button>)}</div></>;
+  return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
+}
+function SessionRun({ classId, go, notify, settings }) {
+  const cls = useLive(() => db.classes.get(classId), [classId]);
+  const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
+  const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG;
+  const [period, setPeriod] = useState(1); const date = todayISO();
+  const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
+  useEffect(() => { let off = false; (async () => {
+    const s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); const st = {}, ev = {};
+    if (s) { (await db.attendance.where('sessionId').equals(s.id).toArray()).forEach((a) => { st[a.studentId] = a.status; }); (await db.evals.where('sessionId').equals(s.id).toArray()).forEach((e) => { (ev[e.studentId] = ev[e.studentId] || []).push({ t: e.type, label: e.label }); }); }
+    if (off) return; setStatus(st); setEvs(ev); setUndo(null); setSaved(!!s); })(); return () => { off = true; }; }, [classId, period]);
+  const cur = sel != null && students.find((s) => s.id === sel) ? sel : (students[0] && students[0].id);
+  const snap = (msg) => setUndo({ status, evs, msg });
+  const cycle = (s) => { snap('تغيّرت حالة ' + short(s.name)); setStatus({ ...status, [s.id]: ((status[s.id] || 0) + 1) % 3 }); setSel(s.id); setSaved(false); };
+  const toggle = (t, label) => {
+    const st = students.find((s) => s.id === cur); if (!st) return; snap('تحدّث تقييم ' + short(st.name));
+    const list = (evs[cur] || []).slice(); const i = list.findIndex((e) => e.t === t && e.label === label); if (i >= 0) list.splice(i, 1); else list.push({ t, label });
+    setEvs({ ...evs, [cur]: list }); setSaved(false);
+  };
+  const has = (t, label) => (evs[cur] || []).some((e) => e.t === t && e.label === label);
+  const count = (v) => students.filter((s) => (status[s.id] || 0) === v).length;
+  async function save() {
+    await db.transaction('rw', db.sessions, db.attendance, db.evals, async () => {
+      let s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); let id;
+      if (s) { id = s.id; await db.attendance.where('sessionId').equals(id).delete(); await db.evals.where('sessionId').equals(id).delete(); } else id = await db.sessions.add({ classId, date, period });
+      await db.attendance.bulkAdd(students.map((st) => ({ sessionId: id, studentId: st.id, status: status[st.id] || 0 })));
+      const rows = []; Object.keys(evs).forEach((sid) => evs[sid].forEach((e) => rows.push({ studentId: +sid, sessionId: id, date, type: e.t, label: e.label }))); if (rows.length) await db.evals.bulkAdd(rows);
+    }); setSaved(true); setUndo(null); notify('تم حفظ الحصة');
+  }
+  async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
+  const selSt = students.find((s) => s.id === cur);
+  return <>
+    <Top title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('today')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>} />
+    <div class="body">
+      {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
+        <div role="status" style="display:flex;gap:8px"><div class="stat k-ma"><b>{count(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{count(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{count(2)}</b><span>متأخر</span></div></div>
+        <div style="text-align:center;font-size:13px;font-weight:700;color:var(--navf);background:var(--selbg);border-radius:12px;padding:6px">السبورة · اضغط على الطالب لتغيير حالته</div>
+        <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const np = e.filter((x) => x.t === 'p').length, nn = e.length - np;
+          return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => cycle(s)}>
+            <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
+            {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{np}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{nn}</span></span>}
+            <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
+        <section class="card" aria-label="التقييم السلوكي"><div style="font-size:15px;font-weight:800">تقييم {selSt ? short(selSt.name) : ''}: اضغط لاختيار ما ينطبق</div>
+          <div style="font-size:13px;font-weight:800;color:var(--ma-f)">إيجابي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{pos.map((l) => <button key={l} class={'tag press p' + (has('p', l) ? ' on' : '')} aria-pressed={has('p', l)} onClick={() => toggle('p', l)}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
+          <div style="font-size:13px;font-weight:800;color:var(--re-f)">سلبي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{neg.map((l) => <button key={l} class={'tag press n' + (has('n', l) ? ' on' : '')} aria-pressed={has('n', l)} onClick={() => toggle('n', l)}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
+          <button class="btn alt sm press" onClick={() => setAdd(true)}>إضافة تقييم جديد إلى القائمة</button></section></>}
+    </div>
+    <div style="padding:4px 20px 10px;display:flex;flex-direction:column;gap:8px">
+      {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); }}>تراجع</button></div>}
+      <button class="btn press" onClick={save} disabled={students.length === 0}><Icon d={P.check} size={22} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
+    {add && <Sheet onClose={() => setAdd(false)}><h2 class="h2">تقييم جديد</h2><label class="field"><input aria-label="نص التقييم" placeholder="مثال: أنجز المهمة قبل زملائه" value={nl} onInput={(e) => setNl(e.target.value)} /></label>
+      <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={nt === 'p'} onClick={() => setNt('p')}>+ إيجابي</button><button aria-pressed={nt === 'n'} onClick={() => setNt('n')}>− سلبي</button></div>
+      <button class="btn press" onClick={addLabel}>إضافة</button></Sheet>}
+  </>;
+}
+
+/* ---------------- Search + student card ---------------- */
+function Search({ go }) {
+  const all = useLive(async () => { const cl = Object.fromEntries((await db.classes.toArray()).map((c) => [c.id, c.name])); return (await db.students.toArray()).map((s) => ({ ...s, cls: cl[s.classId] })); }, [], []);
+  const [q, setQ] = useState(''); const nq = norm(q);
+  const rows = nq ? all.filter((s) => norm(s.name).indexOf(nq) >= 0) : all.slice(0, 8);
+  return <><Top title="بحث" sub="كل شعبك في مكان واحد" back={() => go('today')} />
+    <div class="body"><label class="field" style="min-height:60px"><Icon d={P.search} size={24} sw={2.2} /><input autofocus aria-label="ابحث باسم الطالب" placeholder="اكتب حرفين من الاسم" value={q} onInput={(e) => setQ(e.target.value)} /></label>
+      <div class="muted" style="font-weight:700">{nq ? 'النتائج: ' + rows.length : (all.length ? 'أول الطلاب في قوائمك' : 'لا طلاب بعد. استورد قائمة من تبويب «الصفوف».')}</div>
+      {rows.map((s) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={46} /><div class="grow"><div style="font-size:18px;font-weight:800">{s.name}</div><div class="muted">الشعبة {s.cls}</div></div></button>)}
+      {nq && rows.length === 0 && <div class="card"><span class="muted">لا يوجد طالب بهذا الاسم.</span></div>}</div></>;
+}
+function Student({ id, go, notify, back }) {
+  const [rep, setRep] = useState(null);
+  const d = useLive(async () => {
+    const st = await db.students.get(id); if (!st) return null; const cls = await db.classes.get(st.classId);
+    const att = await db.attendance.where('studentId').equals(id).toArray(); const evs = (await db.evals.where('studentId').equals(id).toArray()).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const th = await getSetting('th', DEF_TH);
+    const ass = (await db.assessments.where('classId').equals(st.classId).sortBy('date')); const sc = await db.scores.where('studentId').equals(id).toArray(); const scm = Object.fromEntries(sc.map((x) => [x.assessmentId, x.score]));
+    const grades = ass.filter((x) => scm[x.id] != null).map((x) => ({ t: x.title, p: Math.round((scm[x.id] / x.max) * 100) }));
+    const hw = await db.assignments.where('classId').equals(st.classId).toArray(); const sub = (await db.submissions.where('studentId').equals(id).toArray()).filter((x) => x.done).length;
+    return { st, cls, att, evs, th, grades, hw: hw.length, sub, gender: await getSetting('gender', 'm') };
+  }, [id]);
+  if (!d) return <><Top title="" back={() => go('search')} /><div class="body" /></>;
+  const { st, cls, att, evs, th, grades, hw, sub, gender } = d; const cl = classify(grades.map((g) => g.p), th); const c = (v) => att.filter((a) => a.status === v).length;
+  const np = evs.filter((e) => e.type === 'p').length, nn = evs.length - np;
+  return <><Top title={st.name} sub={'الشعبة ' + (cls ? cls.name : '')} back={() => go(back || 'search')} />
+    <div class="body">
+      <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{c(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{c(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{c(2)}</b><span>متأخر</span></div></div>
+      {cl ? <div class="card"><div class="row"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><span class="grow" /><b style="font-size:22px">{cl.mean}%</b></div>
+        <div class="muted">متوسط {cnt2(grades.length)}: {grades.map((g) => g.p + '%').join('، ')}</div></div> : <div class="card"><span class="muted">لا درجات مسجّلة بعد، فلا تصنيف. أضف تقويمًا من تبويب «المستويات».</span></div>}
+      <div class="card"><div class="row"><span class="grow" style="font-weight:800">الواجبات</span><b>{hw ? sub + ' من ' + hw : '—'}</b></div></div>
+      <div class="muted" style="margin-top:-8px">{att.length ? 'من ' + att.length + ' حصة محفوظة' : 'لا حصص محفوظة بعد'}</div>
+      <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{np}</b><span>تقييم إيجابي</span></div><div class="stat k-re"><b>{nn}</b><span>تقييم سلبي</span></div></div>
+      <button class="btn press" onClick={() => setRep('teacher')}><Icon d={P.doc} size={22} /><span>إعداد تقرير</span></button>
+      <section class="card"><h2 class="h2">سجل التقييمات</h2>
+        {evs.length === 0 ? <span class="muted">لا تقييمات بعد. تُسجَّل من شاشة الحصة.</span> : evs.slice(0, 30).map((e) => <div key={e.id} class="row" style="min-height:48px;border-bottom:1px solid var(--ln)">
+          <span class={'chip ' + (e.type === 'p' ? 'k-ma' : 'k-re')}><b aria-hidden="true">{e.type === 'p' ? '+' : '−'}</b>{e.type === 'p' ? 'إيجابي' : 'سلبي'}</span>
+          <div class="grow"><div style="font-weight:700">{e.label}</div><div class="muted" style="font-size:13px">{e.date}</div></div>
+          <button class="iconbtn press" aria-label={'حذف تقييم ' + e.label} onClick={async () => { await db.evals.delete(e.id); notify('حُذف التقييم'); }}><Icon d={P.trash} size={20} /></button></div>)}</section>
+    </div>
+    {rep && <Sheet onClose={() => setRep(null)}><h2 class="h2">تقرير {short(st.name)}</h2>
+      <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={rep === 'teacher'} onClick={() => setRep('teacher')}>تقرير للمعلم</button><button aria-pressed={rep === 'parent'} onClick={() => setRep('parent')}>رسالة لولي الأمر</button></div>
+      <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={gender === 'm'} onClick={() => setSetting('gender', 'm')}>طالب</button><button aria-pressed={gender === 'f'} onClick={() => setSetting('gender', 'f')}>طالبة</button></div>
+      <textarea id="reptext" aria-label="نص التقرير" key={rep + gender} style="min-height:240px;border:2px solid var(--cb);border-radius:16px;background:var(--sf);padding:12px;font-size:16px;line-height:1.8;resize:vertical" defaultValue={buildReport(rep, st.name, gender, { att, evs, grades, hw, sub, cl, cls: cls ? cls.name : '' })} />
+      <div class="muted" style="font-size:13px">النص مولَّد من بياناتك المسجّلة فقط، وتستطيع تعديله قبل الإرسال.</div>
+      <button class="btn press" onClick={async () => { const el = document.getElementById('reptext'); try { await navigator.clipboard.writeText(el.value); notify('نُسخ النص'); } catch (e) { el.select(); notify('حدّد النص وانسخه يدويًا'); } }}>نسخ النص</button>
+      <a class="btn alt sm press" target="_blank" rel="noopener" href="https://wa.me/" onClick={(e) => { e.currentTarget.href = 'https://wa.me/?text=' + encodeURIComponent(document.getElementById('reptext').value); }}>فتح واتساب بالنص (تختار المستلم بنفسك)</a>
+    </Sheet>}</>;
+}
+
+
+/* ---------------- shared class picker ---------------- */
+function useClasses() { return useLive(() => db.classes.toArray(), [], []); }
+function ClassPick({ classes, value, onChange }) {
+  return <div style="display:flex;gap:8px;overflow-x:auto;padding:2px 0">{classes.map((c) => <button key={c.id} class="tag press" aria-pressed={value === c.id} style={value === c.id ? 'background:var(--hero);color:#fff;border-color:var(--hero)' : ''} onClick={() => onChange(c.id)}>{c.name}</button>)}</div>;
+}
+function NoClass({ go }) { return <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>; }
+
+/* ---------------- Homework ---------------- */
+function Homework({ go, notify }) {
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [open, setOpen] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState('');
+  const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
+  const list = useLive(async () => {
+    if (!cur) return []; const n = await db.students.where('classId').equals(cur).count();
+    const as = (await db.assignments.where('classId').equals(cur).toArray()).sort((a, b) => b.id - a.id);
+    for (const x of as) { x.done = (await db.submissions.where('assignmentId').equals(x.id).toArray()).filter((s) => s.done).length; x.n = n; } return as;
+  }, [cur], []);
+  async function add() { const v = t.trim(); if (!v) return; await db.assignments.add({ classId: cur, title: v, date: todayISO() }); setT(''); setAdding(false); notify('أُضيف الواجب'); }
+  if (open) return <HomeworkDetail a={open} back={() => setOpen(null)} notify={notify} go={go} />;
+  return <><Top title="الواجبات" sub="من سلّم ومن لم يسلّم" />
+    <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
+      <ClassPick classes={classes} value={cur} onChange={setCid} />
+      <button class="btn press" onClick={() => setAdding(true)}><span style="font-size:24px;line-height:1">+</span><span>واجب جديد</span></button>
+      {list.length === 0 && <p class="muted">لا واجبات لهذه الشعبة بعد.</p>}
+      {list.map((x) => <button key={x.id} class="card press" onClick={() => setOpen(x)} style="text-align:start"><div class="row"><div class="grow"><div style="font-size:18px;font-weight:800">{x.title}</div><div class="muted">{x.date}</div></div><b style="font-size:20px">{x.done}/{x.n}</b></div>
+        <div style="height:10px;border-radius:6px;background:var(--ln);overflow:hidden"><div style={'height:100%;background:var(--pr);width:' + (x.n ? Math.round((x.done / x.n) * 100) : 0) + '%'} /></div></button>)}</>}
+    </div>
+    {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">واجب جديد</h2><label class="field"><input autofocus aria-label="عنوان الواجب" placeholder="مثال: حل تمارين الدرس الثاني" value={t} onInput={(e) => setT(e.target.value)} /></label><button class="btn press" onClick={add}>إضافة</button></Sheet>}</>;
+}
+function HomeworkDetail({ a, back, notify }) {
+  const students = useLive(() => db.students.where('classId').equals(a.classId).sortBy('id'), [], []);
+  const subs = useLive(async () => Object.fromEntries((await db.submissions.where('assignmentId').equals(a.id).toArray()).map((s) => [s.studentId, s])), [], {});
+  const toggle = async (s) => { const r = subs[s.id]; if (r) await db.submissions.update(r.id, { done: !r.done }); else await db.submissions.add({ assignmentId: a.id, studentId: s.id, done: true }); };
+  const done = students.filter((s) => subs[s.id] && subs[s.id].done).length;
+  const markAll = async () => { for (const s of students) if (!(subs[s.id] && subs[s.id].done)) await toggle(s); };
+  return <><Top title={a.title} sub={done + ' من ' + students.length + ' سلّموا'} back={back} right={<button class="iconbtn press" aria-label="حذف الواجب" onClick={async () => { await db.submissions.where('assignmentId').equals(a.id).delete(); await db.assignments.delete(a.id); notify('حُذف الواجب'); back(); }}><Icon d={P.trash} /></button>} />
+    <div class="body"><button class="btn alt sm press" onClick={markAll}>تحديد الجميع كمسلّمين</button>
+      {students.map((s) => { const ok = subs[s.id] && subs[s.id].done; return <button key={s.id} class="card press" aria-pressed={!!ok} onClick={() => toggle(s)} style={'flex-direction:row;align-items:center;text-align:start;padding:10px 14px;' + (ok ? 'border-color:var(--ma-f);background:var(--ma-b)' : '')}><Avatar name={s.name} id={s.id} size={44} /><div class="grow" style="font-size:17px;font-weight:800">{s.name}</div>
+        <span class={'chip ' + (ok ? 'k-ma' : 'k-re')}><Icon d={ok ? P.check : P.x} size={14} sw={3} />{ok ? 'سلّم' : 'لم يسلّم'}</span></button>; })}</div></>;
+}
+
+/* ---------------- Levels / grades ---------------- */
+function Levels({ go, notify, settings }) {
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all');
+  const th = settings.th || DEF_TH; const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
+  const data = useLive(async () => {
+    if (!cur) return null; const students = await db.students.where('classId').equals(cur).sortBy('id'); const ass = (await db.assessments.where('classId').equals(cur).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
+    const sc = await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray(); const by = {}; sc.forEach((x) => { by[x.studentId + '|' + x.assessmentId] = x.score; });
+    const rows = students.map((s) => { const p = ass.filter((x) => by[s.id + '|' + x.id] != null).map((x) => (by[s.id + '|' + x.id] / x.max) * 100); return { s, c: classify(p, th) }; });
+    return { ass, rows, by, students };
+  }, [cur, th.en, th.ma, th.su], null);
+  async function addAssessment() { const v = t.trim(), m = parseFloat(mx); if (!v || !(m > 0)) { notify('اكتب العنوان والدرجة الكبرى'); return; } const id = await db.assessments.add({ classId: cur, title: v, max: m, date: todayISO() }); setT(''); setAdding(false); setEnter({ id, title: v, max: m }); }
+  const k = (key) => (data ? data.rows.filter((r) => r.c && r.c.k === key).length : 0);
+  const shown = data ? data.rows.filter((r) => filter === 'all' || (r.c && r.c.k === filter) || (filter === 'none' && !r.c)) : [];
+  return <><Top title="المستويات" sub="التقويمات والتصنيف" right={<button class="iconbtn press" aria-label="ضبط حدود التصنيف" onClick={() => setFilter(filter === 'th' ? 'all' : 'th')}><Icon d="M4 6h16M4 12h16M4 18h16" /></button>} />
+    <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
+      <ClassPick classes={classes} value={cur} onChange={setCid} />
+      {filter === 'th' && <ThresholdCard th={th} />}
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">{['en', 'ma', 'su', 're'].map((x) => <button key={x} class={'stat press ' + KIND[x][1]} aria-pressed={filter === x} onClick={() => setFilter(filter === x ? 'all' : x)} style={'border:2px solid ' + (filter === x ? 'currentColor' : 'transparent')}><b>{k(x)}</b><span style="font-size:11px">{KIND[x][0]}</span></button>)}</div>
+      <button class="btn alt sm press" onClick={async () => { await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
+      <div class="row"><h2 class="h2 grow">التقويمات</h2><button class="btn acc sm press" onClick={() => setAdding(true)}>+ تقويم</button></div>
+      {data && data.ass.length === 0 && <p class="muted">أضف أول تقويم (اختبار قصير أو نشاط) ثم أدخل الدرجات. يظهر التصنيف بعد تسجيل درجة واحدة على الأقل.</p>}
+      {data && <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">{data.ass.map((x) => <button key={x.id} class="card press" onClick={() => setEnter(x)} style="min-width:150px;text-align:start;gap:2px"><b>{x.title}</b><span class="muted" style="font-size:13px">من {x.max} · {x.date}</span></button>)}</div>}
+      {data && <><h2 class="h2">الطلاب{filter !== 'all' && filter !== 'th' ? ' · ' + (KIND[filter] ? KIND[filter][0] : 'بلا درجات') : ''}</h2>
+        {shown.map(({ s, c }) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id, back: 'levels' })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={44} /><div class="grow"><div style="font-size:17px;font-weight:800">{short(s.name)}</div>{c && <div class="muted">{c.mean}% · {TREND[c.tr]}</div>}</div>
+          {c ? <span class={'chip ' + KIND[c.k][1]}>{KIND[c.k][0]}</span> : <span class="muted" style="font-size:13px">بلا درجات</span>}</button>)}</>}</>}
+    </div>
+    {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">تقويم جديد</h2><label class="field"><input autofocus aria-label="عنوان التقويم" placeholder="مثال: اختبار قصير 1" value={t} onInput={(e) => setT(e.target.value)} /></label>
+      <label class="field"><span style="white-space:nowrap">الدرجة الكبرى</span><input type="number" inputmode="decimal" aria-label="الدرجة الكبرى" value={mx} onInput={(e) => setMx(e.target.value)} /></label><button class="btn press" onClick={addAssessment}>التالي: إدخال الدرجات</button></Sheet>}
+    {enter && data && <ScoreSheet a={enter} students={data.students} by={data.by} close={() => setEnter(null)} notify={notify} />}</>;
+}
+function ThresholdCard({ th }) {
+  const set = (key, v) => { const n = { ...th, [key]: Math.max(5, Math.min(100, v)) }; if (n.en <= n.ma) return; if (n.ma <= n.su) return; setSetting('th', n); };
+  const Row = ({ k, label }) => <div class="row"><span class="grow" style="font-weight:700">{label}</span><button class="iconbtn press" aria-label="إنقاص" onClick={() => set(k, th[k] - 5)}>−</button><b style="min-width:48px;text-align:center;font-size:18px">{th[k]}%</b><button class="iconbtn press" aria-label="زيادة" onClick={() => set(k, th[k] + 5)}>+</button></div>;
+  return <div class="card"><h2 class="h2">حدود التصنيف حسب المتوسط</h2><Row k="en" label="إثرائي من" /><Row k="ma" label="متمكن من" /><Row k="su" label="يحتاج دعمًا من" /><div class="muted" style="font-size:13px">ما دون الحد الأخير علاجي. هذه حدود افتراضية من اقتراحي، وليست من الوزارة، فعدّلها كما تراه.</div></div>;
+}
+function ScoreSheet({ a, students, by, close, notify }) {
+  const [v, setV] = useState(() => Object.fromEntries(students.map((s) => [s.id, by[s.id + '|' + a.id] != null ? String(by[s.id + '|' + a.id]) : ''])));
+  async function save() {
+    for (const s of students) { const x = v[s.id]; if (x !== '' && !(parseFloat(x) >= 0 && parseFloat(x) <= a.max)) { notify('درجة ' + short(s.name) + ' يجب أن تكون بين 0 و ' + a.max); return; } }
+    await db.transaction('rw', db.scores, async () => { await db.scores.where('assessmentId').equals(a.id).delete(); const rows = students.filter((s) => v[s.id] !== '').map((s) => ({ assessmentId: a.id, studentId: s.id, score: parseFloat(v[s.id]) })); if (rows.length) await db.scores.bulkAdd(rows); });
+    notify('حُفظت الدرجات'); close();
+  }
+  return <Sheet onClose={close}><h2 class="h2">{a.title} · من {a.max}</h2><div class="muted" style="margin-top:-6px">اتركه فارغًا لمن لم يُقيَّم</div>
+    {students.map((s) => <label key={s.id} class="row" style="min-height:52px"><span class="grow" style="font-weight:700">{short(s.name)}</span><input type="number" inputmode="decimal" min="0" max={a.max} aria-label={'درجة ' + s.name} value={v[s.id]} onInput={(e) => setV({ ...v, [s.id]: e.target.value })} style="width:96px;min-height:48px;border:2px solid var(--cb);border-radius:12px;background:var(--sf);text-align:center;font-size:18px;font-weight:800" /></label>)}
+    <button class="btn press" onClick={save}>حفظ الدرجات</button><button class="btn alt sm press" style="color:var(--re-f)" onClick={async () => { await db.scores.where('assessmentId').equals(a.id).delete(); await db.assessments.delete(a.id); notify('حُذف التقويم'); close(); }}>حذف التقويم</button></Sheet>;
+}
+
+/* ---------------- Settings ---------------- */
+function Settings({ notify, settings, applyTheme, go }) {
+  const fileRef = useRef(); const [wipe, setWipe] = useState(false); const [nm, setNm] = useState(settings.teacherName || '');
+  async function restore(e) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await importAll(JSON.parse(await f.text())); notify('استُعيدت النسخة'); } catch (err) { notify(err.message || 'تعذّرت الاستعادة'); } }
+  const th = settings.theme || 'auto';
+  return <><Top title="الإعدادات" sub="المظهر والنسخ الاحتياطي" back={() => go('today')} />
+    <div class="body">
+      <section class="card"><h2 class="h2">اسمك</h2><label class="field"><input aria-label="اسم المعلم" placeholder="يظهر في التحية" value={nm} onInput={(e) => { setNm(e.target.value); setSetting('teacherName', e.target.value.trim()); }} /></label></section>
+      <section class="card"><h2 class="h2">المظهر</h2><div class="seg">{[['auto', 'تلقائي'], ['light', 'فاتح'], ['dark', 'داكن']].map(([k, l]) => <button key={k} aria-pressed={th === k} onClick={() => { setSetting('theme', k); applyTheme(k); }}>{l}</button>)}</div></section>
+      <section class="card"><h2 class="h2">النسخ الاحتياطي</h2><p class="muted" style="margin:0">ينزّل ملفًا بكل بياناتك. احفظه في مكان آمن، فهو غير مشفّر في هذه النسخة.</p>
+        <input ref={fileRef} type="file" accept=".json" onChange={restore} hidden />
+        <button class="btn sm press" onClick={async () => { download(new Blob([JSON.stringify(await exportAll())], { type: 'application/json' }), 'نسخة-مرافق-الحصة-' + todayISO() + '.json'); notify('نُزّلت النسخة'); }}>تنزيل نسخة احتياطية</button>
+        <button class="btn alt sm press" onClick={() => fileRef.current.click()}>استعادة من نسخة</button></section>
+      <section class="card" style="background:var(--selbg);color:var(--navf)"><h2 class="h2">خصوصية بياناتك</h2><span style="font-size:14px;line-height:1.7">أسماء الطلاب وحضورهم وتقييماتهم تبقى على هذا الجهاز فقط. لا حساب ولا خادم، ولا يُرسل شيء إلى أي جهة.</span></section>
+      <button class="btn alt sm press" style="color:var(--re-f);border-color:var(--re-f)" onClick={() => setWipe(true)}>مسح كل البيانات من هذا الهاتف</button>
+    </div>
+    {wipe && <Sheet onClose={() => setWipe(false)}><h2 class="h2">مسح كل البيانات؟</h2><p class="muted" style="margin:0">ستُحذف الشعب والطلاب والحصص والتقييمات نهائيًا. نزّل نسخة احتياطية أولًا إن كنت تريدها.</p>
+      <button class="btn press" style="background:var(--re-f);color:#fff" onClick={async () => { await wipeAll(); setWipe(false); notify('مُسحت البيانات'); }}>نعم، امسح</button><button class="btn alt sm press" onClick={() => setWipe(false)}>إلغاء</button></Sheet>}
+  </>;
+}
+
+/* ---------------- Shell ---------------- */
+export function App() {
+  const [r, setR] = useState({ n: 'today' }); const [toast, setToast] = useState('');
+  const settingsRows = useLive(() => db.settings.toArray(), [], []);
+  const settings = Object.fromEntries(settingsRows.map((s) => [s.key, s.value]));
+  const applyTheme = (k) => { const dark = k === 'dark' || (k !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; };
+  useEffect(() => { applyTheme(settings.theme || 'auto'); }, [settings.theme]);
+  useEffect(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }, []);
+  const go = (n, p = {}) => setR({ n, ...p });
+  const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
+  const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings') ? 'today' : r.n;
+  const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['homework', 'الواجبات', P.book], ['levels', 'المستويات', P.chart]];
+  return <>
+    {r.n === 'today' && <Today go={go} settings={settings} />}
+    {r.n === 'classes' && <Classes go={go} notify={notify} />}
+    {r.n === 'session' && <Session classId={r.classId} go={go} notify={notify} settings={settings} />}
+    {r.n === 'search' && <Search go={go} />}
+    {r.n === 'student' && <Student id={r.id} go={go} notify={notify} back={r.back} />}
+    {r.n === 'homework' && <Homework go={go} notify={notify} />}
+    {r.n === 'levels' && <Levels go={go} notify={notify} settings={settings} />}
+    {r.n === 'settings' && <Settings notify={notify} settings={settings} applyTheme={applyTheme} go={go} />}
+    {toast && <div role="status" aria-live="polite" style="position:fixed;inset-inline:20px;top:calc(12px + env(safe-area-inset-top));max-width:520px;margin:0 auto;background:var(--tb);color:var(--tf);border-radius:14px;padding:12px 16px;font-weight:700;text-align:center;z-index:20">{toast}</div>}
+    <nav class="nav" aria-label="التنقل الرئيسي">{tabs.map(([k, l, d]) => <button key={k} class="press" aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}><Icon d={d} /><span>{l}</span></button>)}</nav>
+  </>;
+}
