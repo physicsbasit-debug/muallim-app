@@ -589,10 +589,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
               <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
               {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{pp}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{qn}</span></span>}
               <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
-          {mode === 'att' && <section class="card" aria-label="رصد المشاركة"><div style="font-size:15px;font-weight:800">رصد {selSt ? short(selSt.name) : ''}: اضغط لاختيار ما ينطبق</div>
-            <div style="font-size:13px;font-weight:800;color:var(--ma-f)">إيجابي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{pos.map((l) => <button key={l} class={'tag press p' + (has('p', l) ? ' on' : '')} aria-pressed={has('p', l)} onClick={() => toggle('p', l)}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
-            <div style="font-size:13px;font-weight:800;color:var(--re-f)">سلبي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{neg.map((l) => <button key={l} class={'tag press n' + (has('n', l) ? ' on' : '')} aria-pressed={has('n', l)} onClick={() => toggle('n', l)}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
-            <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => setAdd(true)}>إضافة تقييم جديد</button><button class="btn alt sm press grow" style="color:var(--re-f)" onClick={() => setDelL(true)}>حذف تقييم</button></div></section>}</>}
+          </>}
         {tool === 'tmr' && <Timer key={JSON.stringify(phases)} phases={phases} onEdit={() => setPh(true)} />}
         {tool === 'pick' && <Pick classId={classId} students={students} status={status} rec={rec} />}
         {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} rec={rec} />}
