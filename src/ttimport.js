@@ -69,7 +69,7 @@ export function parseTimetableXlsx(buf) {
 const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 const std = (a) => { const m = avg(a); return Math.sqrt(avg(a.map((x) => (x - m) ** 2))); };
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-export function gridFromWords(words, classes) {
+function geom(words) {
   const W = words.filter((w) => clean(w.t)).map((w) => ({ ...w, cx: (w.x0 + w.x1) / 2, cy: (w.y0 + w.y1) / 2 }));
   const byDay = {}; W.forEach((w) => { const d = dayOf(w.t); if (d >= 0) (byDay[d] = byDay[d] || []).push(w); });
   const dk = Object.keys(byDay).map(Number); if (dk.length < 2) return null;
@@ -83,6 +83,10 @@ export function gridFromWords(words, classes) {
   const meanMn = avg(obs.map((o) => o[mn])); const pts = [0, 1, 2, 3, 4].map((d) => ({ d, [mj]: f.a + f.b * d, [mn]: meanMn })); // missed day labels are placed by the even spacing
   const sp = Math.abs(f.b); const ds = pts.map((p) => p[mj]).sort((a, b) => a - b);
   const isDay = new Set(W.filter((w) => dayOf(w.t) >= 0)); const lo = ds[0] - sp / 2, hi = ds[ds.length - 1] + sp / 2;
+  return { W, pts, sp, mj, mn, lo, hi, isDay };
+}
+export function gridFromWords(words, classes) {
+  const g = geom(words); if (!g) return null; const { W, pts, sp, mj, mn, lo, hi, isDay } = g;
   const toks = W.filter((w) => !isDay.has(w) && (classToken(w.t) || matchClass(w.t, classes)));
   const labs = W.filter((w) => !isDay.has(w) && !toks.includes(w) && (w[mj] < lo || w[mj] > hi) && periodOf(w.t) != null).map((w) => ({ p: periodOf(w.t), pos: w[mn] }));
   const seen = new Set(); const labels = labs.filter((l) => (seen.has(l.p) ? false : seen.add(l.p)));
@@ -94,11 +98,50 @@ export function gridFromWords(words, classes) {
   const cells = []; toks.forEach((w) => { const near = pts.reduce((m, p) => (Math.abs(p[mj] - w[mj]) < Math.abs(m[mj] - w[mj]) ? p : m)); if (Math.abs(near[mj] - w[mj]) > sp * 0.6) return; const p = periodOfTok(w); if (!p || p > 8) return; cells.push({ d: near.d, p, text: classToken(w.t) || clean(w.t) }); });
   return cells.length ? { cells, note } : null;
 }
+// ---- Image, cell by cell: the grid's geometry comes from the day/period labels; each occupied cell is read on its own
+// (a cell like «العاشر أساسي / 4» is split over lines and a tiny «10-4», so reading the page as loose words loses the section)
+export function cellGrid(words) {
+  const g = geom(words); if (!g) return null; const { W, pts, sp, mj, mn, lo, hi, isDay } = g;
+  const labs = []; const seen = new Set(); W.forEach((w) => { if (isDay.has(w) || !(w[mj] < lo || w[mj] > hi)) return; const p = periodOf(w.t); if (p != null && p <= 8 && !seen.has(p)) { seen.add(p); labs.push({ p, pos: w[mn] }); } });
+  if (labs.length < 3) return null;
+  const sl = []; labs.forEach((a, i) => labs.slice(i + 1).forEach((b) => sl.push((b.pos - a.pos) / (b.p - a.p)))); const b = median(sl); if (!b) return null;
+  const a = median(labs.map((l) => l.pos - b * l.p)); const nP = Math.max(...labs.map((l) => l.p));
+  return { mj, mn, nP, psp: Math.abs(b), dsp: sp, dpos: pts.map((p) => p[mj]), ppos: (p) => a + b * p };
+}
+// rectangle of the cell (day d = 0..4, period p = 1..nP) in the OCR image's pixels
+export function cellRect(grid, d, p) {
+  const cj = grid.dpos[d], cn = grid.ppos(p); const hj = grid.dsp / 2, hn = grid.psp / 2;
+  return grid.mj === 'cx' ? { x0: cj - hj, x1: cj + hj, y0: cn - hn, y1: cn + hn } : { x0: cn - hn, x1: cn + hn, y0: cj - hj, y1: cj + hj };
+}
+const gradeOf = (text) => {
+  const t = normAr(text); for (const [re, n] of GR) if (re.test(t)) return n;
+  for (const w of t.split(/[^\u0600-\u06FFa-z0-9]+/i)) for (const n of both(w)) {
+    if (/(عاشر|اشر|عشر)/.test(n) || /^عا/.test(n)) return 10; if (/(تاسع|اسع|تسع)/.test(n) || /^تا/.test(n)) return 9;
+  }
+  return null;
+};
+const sectionOf = (text) => { const k = classToken(text); if (k) return +k.split('/')[1]; const ds = (normAr(text).match(/(?:^|[^0-9])([1-9])(?![0-9])/g) || []).map((m) => +m.replace(/\D/g, '')); return ds.length ? ds[ds.length - 1] : null; };
+const cdist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// raw cells {d,p,text,color:[r,g,b]|null} -> {cells:[{d,p,text}], note}
+export function resolveCells(raw, classes) {
+  const cs = raw.map((c) => { const k = classToken(c.text); return { ...c, s: sectionOf(c.text), g: k ? +k.split('/')[0] : gradeOf(c.text) }; });
+  const same = (a, b) => a.s != null && a.s === b.s && (!a.color || !b.color ? false : cdist(a.color, b.color) < 45);
+  cs.forEach((c) => { if (c.g == null && c.s != null) { const v = {}; cs.forEach((o) => { if (o !== c && o.g != null && same(c, o)) v[o.g] = (v[o.g] || 0) + 1; }); const k = Object.keys(v).sort((x, y) => v[y] - v[x])[0]; if (k) c.g = +k; } });
+  const known = new Set(); cs.forEach((c) => { if (c.g != null) known.add(c.g); }); (classes || []).forEach((c) => { const k = classKey(c.name); if (k) known.add(+k.split('/')[0]); });
+  cs.forEach((c) => { if (c.g == null && c.s != null) {
+    const taken = new Set(cs.filter((o) => o.g != null && o.s === c.s && !same(c, o) && o.color && c.color && cdist(o.color, c.color) >= 45).map((o) => o.g));
+    let opts = [...known].filter((g) => !taken.has(g)); const mine = (classes || []).map((k) => classKey(k.name)).filter((k) => k && +k.split('/')[1] === c.s).map((k) => +k.split('/')[0]); // the user's own classes with this section number narrow it down
+    if (opts.length > 1 && mine.length) opts = opts.filter((g) => mine.includes(g)); if (opts.length === 1) c.g = opts[0];
+  } });
+  const ok = cs.filter((c) => c.g != null && c.s != null); const lost = cs.length - ok.length;
+  return { cells: ok.map((c) => ({ d: c.d, p: c.p, text: c.g + '/' + c.s })), note: lost ? 'تعذّر تحديد الشعبة في ' + lost + ' خانة من الصورة فلم تُضَف. أضفها يدويًا من الجدول.' : '' };
+}
 // ---- Image: run OCR in the browser (Tesseract.js from a CDN, Arabic + English)
 // scale up, grey, and erase the table's ruling lines so the OCR sees loose words instead of a grid
 async function prep(file) {
   const bmp = await createImageBitmap(file); const mx = Math.max(bmp.width, bmp.height); const sc = mx >= 1000 ? 1 : Math.min(2.5, 1400 / mx); const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
   const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  const orig = document.createElement('canvas'); orig.width = c.width; orig.height = c.height; orig.getContext('2d').drawImage(c, 0, 0); c.orig = orig;
   const im = g.getImageData(0, 0, c.width, c.height), d = im.data, w = c.width, h = c.height; const dark = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) dark[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2] < 140 ? 1 : 0;
   const mark = new Uint8Array(w * h); const minH = Math.max(60, Math.round(w * 0.04)), minV = Math.max(60, Math.round(h * 0.04));
@@ -113,4 +156,34 @@ export async function ocrWords(file, onProgress) {
   const worker = await Tess.createWorker(['ara', 'eng'], 1, { logger: (m) => onProgress && m.progress != null && onProgress(m) });
   try { await worker.setParameters({ tessedit_pageseg_mode: '11' }); const { data } = await worker.recognize(await prep(file), {}, { blocks: true }); const ws = data.words || (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)));
     return ws.map((w) => ({ t: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 })); } finally { await worker.terminate(); }
+}
+
+// the accent colour of a cell's side bar (saturated pixels near its left or right edge), or null for a grey/white bar
+function barColor(orig, r) {
+  const w = Math.max(2, Math.round((r.x1 - r.x0) * 0.16)), h = Math.round(r.y1 - r.y0); if (h < 4) return null; let best = null;
+  [[r.x0, w], [r.x1 - w, w]].forEach(([x, ww]) => { const px = orig.getContext('2d').getImageData(Math.round(x), Math.round(r.y0), ww, h).data; const sel = [];
+    for (let i = 0; i < px.length; i += 4) { const mx = Math.max(px[i], px[i + 1], px[i + 2]), mi = Math.min(px[i], px[i + 1], px[i + 2]); if (mx - mi >= 40) sel.push([px[i], px[i + 1], px[i + 2]]); }
+    if (sel.length > px.length / 4 * 0.3 && (!best || sel.length > best.length)) best = sel; });
+  return best ? [0, 1, 2].map((k) => median(best.map((p) => p[k]))) : null;
+}
+export async function ocrCells(file, onProgress) {
+  const T = await import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js'); const Tess = T.default || T;
+  const c = await prep(file); const worker = await Tess.createWorker(['ara', 'eng'], 1, {});
+  try {
+    onProgress && onProgress({ progress: 0.05 });
+    await worker.setParameters({ tessedit_pageseg_mode: '11' }); const { data } = await worker.recognize(c, {}, { blocks: true });
+    const ws = data.words || (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)));
+    const words = ws.map((w) => ({ t: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
+    const grid = cellGrid(words); if (!grid) return { words, raw: null };
+    await worker.setParameters({ tessedit_pageseg_mode: '6' }); const raw = []; const g = c.getContext('2d'); const total = 5 * grid.nP; let n = 0;
+    for (let d = 0; d < 5; d++) for (let p = 1; p <= grid.nP; p++) {
+      n++; onProgress && onProgress({ progress: 0.1 + 0.9 * n / total }); const r = cellRect(grid, d, p);
+      const x0 = Math.max(0, Math.round(r.x0)), y0 = Math.max(0, Math.round(r.y0)), x1 = Math.min(c.width, Math.round(r.x1)), y1 = Math.min(c.height, Math.round(r.y1)); const w = x1 - x0, h = y1 - y0; if (w < 20 || h < 20) continue;
+      const mx = Math.round(w * 0.2), my = Math.round(h * 0.06); const im = g.getImageData(x0 + mx, y0 + my, w - 2 * mx, h - 2 * my).data; let ink = 0; for (let i = 0; i < im.length; i += 4) if (im[i] < 128) ink++;
+      if (ink / (im.length / 4) < 0.02) continue; // empty cell
+      const k = Math.max(1, 220 / h), cc = document.createElement('canvas'); cc.width = Math.round(w * k) + 40; cc.height = Math.round(h * k) + 40; const cg = cc.getContext('2d'); cg.fillStyle = '#fff'; cg.fillRect(0, 0, cc.width, cc.height); cg.imageSmoothingQuality = 'high'; cg.drawImage(c, x0, y0, w, h, 20, 20, w * k, h * k);
+      const res = await worker.recognize(cc); raw.push({ d, p, text: clean(res.data.text), color: barColor(c.orig, { x0, x1, y0, y1 }) });
+    }
+    return { words, raw };
+  } finally { await worker.terminate(); }
 }

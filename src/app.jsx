@@ -4,7 +4,7 @@ import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSet
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
 import { parsePlanXlsx, parsePlanPdf, planStats, dueOf } from './plan.js';
 const byName = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true });
-import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass, classKey } from './ttimport.js';
+import { parseTimetableXlsx, gridFromWords, ocrCells, resolveCells, matchClass, classKey } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
 
 const P = {
@@ -216,7 +216,7 @@ function Timetable({ go, notify, settings }) {
   async function onXl(e) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = parseTimetableXlsx(await f.arrayBuffer()); if (!r) { notify('لم أجد جدولًا بأيام الأسبوع وأرقام الحصص في الملف'); return; } setImp(r); } catch (err) { notify('تعذّرت قراءة الملف'); } }
   async function onImg(e) {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return; setBusy({ p: 0 });
-    try { const words = await ocrWords(f, (m) => setBusy({ p: m.progress })); const r = gridFromWords(words, classes); if (!r) { notify('لم أتمكن من قراءة أيام الأسبوع في الصورة. جرّب صورة أوضح أو ملف Excel'); return; } setImp(r); }
+    try { const o = await ocrCells(f, (m) => setBusy({ p: m.progress })); const rc = o.raw && o.raw.length >= 3 ? resolveCells(o.raw, classes) : null; const r = rc && rc.cells.length >= 3 ? rc : gridFromWords(o.words, classes); if (!r) { notify('لم أتمكن من قراءة أيام الأسبوع في الصورة. جرّب صورة أوضح أو ملف Excel'); return; } setImp(r); }
     catch (err) { notify('تعذّر تشغيل قراءة الصور. تأكد من اتصالك بالإنترنت ثم أعد المحاولة'); } finally { setBusy(null); }
   }
   function exportIcs() {
