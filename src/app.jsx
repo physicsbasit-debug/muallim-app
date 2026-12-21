@@ -108,6 +108,7 @@ function Today({ go, settings }) {
       <div class="hstats"><div><b>{classes.length}</b><span>شعب</span></div><div><b>{total}</b><span>طلاب</span></div><div><b>{todayN}</b><span>حصص اليوم</span></div></div>
     </Top>
     <div class="body">
+      {classes.length > 0 && <TodayPlan go={go} settings={settings} classes={classes} />}
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
         : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
           <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null && <span class="clast">حضور آخر حصة {c.last}%</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
@@ -173,13 +174,93 @@ function Classes({ go, notify }) {
 
 /* ---------------- Session ---------------- */
 const ST = [['حاضر', P.check], ['غائب', P.x], ['متأخر', P.clock]];
-function Session({ classId, go, notify, settings }) {
+/* ---------------- Timetable ---------------- */
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+const ICS_DAY = ['SU', 'MO', 'TU', 'WE', 'TH'];
+const DEF_TIMES = [['07:30', '08:10'], ['08:10', '08:50'], ['08:50', '09:30'], ['09:50', '10:30'], ['10:30', '11:10'], ['11:10', '11:50'], ['11:50', '12:30'], ['12:30', '13:10']].map(([s, e]) => ({ s, e }));
+const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
+const p2 = (n) => String(n).padStart(2, '0');
+function todayLessons(settings, classes) {
+  const tt = settings.timetable || {}; const times = settings.periodTimes || DEF_TIMES; const d = new Date().getDay(); if (d > 4) return [];
+  const out = []; for (let n = 1; n <= 8; n++) { const cid = tt[d + '-' + n]; const c = cid && classes.find((x) => x.id === cid); if (c) out.push({ n, c, ...times[n - 1] }); }
+  return out;
+}
+function buildICS(settings, classes, alertMin, until) {
+  const tt = settings.timetable || {}; const times = settings.periodTimes || DEF_TIMES; const now = new Date(); const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const esc = (x) => String(x).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,');
+  const fold = (l) => { const a = Array.from(l); if (a.length <= 28) return l; const o = []; for (let i = 0; i < a.length; i += 28) o.push((i ? ' ' : '') + a.slice(i, i + 28).join('')); return o.join('\r\n'); };
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Muallim//Class companion//AR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:' + esc('جدول الحصص'), 'X-WR-TIMEZONE:Asia/Muscat',
+    'BEGIN:VTIMEZONE', 'TZID:Asia/Muscat', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0400', 'TZOFFSETTO:+0400', 'TZNAME:GST', 'END:STANDARD', 'END:VTIMEZONE'];
+  const un = until.replace(/-/g, '') + 'T195959Z'; let n = 0;
+  Object.keys(tt).forEach((k) => {
+    const [d, pn] = k.split('-').map(Number); const c = classes.find((x) => x.id === tt[k]); const t = times[pn - 1]; if (!c || !t || d > 4) return;
+    const first = new Date(); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() + ((d - first.getDay() + 7) % 7));
+    const ds = first.getFullYear() + p2(first.getMonth() + 1) + p2(first.getDate()); const hm = (x) => x.replace(':', '') + '00';
+    L.push('BEGIN:VEVENT', 'UID:muallim-' + d + '-' + pn + '-' + c.id + '@muallim', 'DTSTAMP:' + stamp, 'DTSTART;TZID=Asia/Muscat:' + ds + 'T' + hm(t.s), 'DTEND;TZID=Asia/Muscat:' + ds + 'T' + hm(t.e),
+      'RRULE:FREQ=WEEKLY;BYDAY=' + ICS_DAY[d] + ';UNTIL=' + un, fold('SUMMARY:' + esc('حصة ' + c.name + ' (الحصة ' + pn + ')')), fold('DESCRIPTION:' + esc('مرافق الحصة: شعبة ' + c.name)));
+    if (alertMin > 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold('DESCRIPTION:' + esc('حصة ' + c.name + ' بعد ' + alertMin + ' دقائق')), 'TRIGGER:-PT' + alertMin + 'M', 'END:VALARM');
+    L.push('END:VEVENT'); n++;
+  });
+  L.push('END:VCALENDAR'); return { text: L.join('\r\n') + '\r\n', n };
+}
+function Timetable({ go, notify, settings }) {
+  const classes = useClasses(); const tt = settings.timetable || {}; const times = settings.periodTimes || DEF_TIMES;
+  const [day, setDay] = useState(() => { const d = new Date().getDay(); return d > 4 ? 0 : d; }); const [edT, setEdT] = useState(false);
+  const alertMin = settings.alertMin == null ? 5 : settings.alertMin; const until = settings.ttUntil || '2027-06-30';
+  const setCell = (n, v) => { const t = { ...tt }; if (v) t[day + '-' + n] = +v; else delete t[day + '-' + n]; setSetting('timetable', t); };
+  const total = Object.keys(tt).filter((k) => classes.some((c) => c.id === tt[k])).length;
+  function exportIcs() {
+    if (!total) { notify('أضف حصصًا إلى الجدول أولًا'); return; }
+    const { text, n } = buildICS(settings, classes, alertMin, until); download(new Blob([text], { type: 'text/calendar;charset=utf-8' }), 'جدول-مرافق-الحصة.ics'); notify('نُزّل ملف التقويم (' + n + ' حصة أسبوعيًا)');
+  }
+  return <><Top title="الجدول الدراسي" sub="حصصك الأسبوعية" back={() => go('today')} />
+    <div class="body">
+      {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div> : <>
+        <div class="seg" style="grid-template-columns:repeat(5,1fr)" role="tablist" aria-label="أيام الأسبوع">{DAYS.map((d, i) => <button key={d} class="press" aria-pressed={day === i} onClick={() => setDay(i)} style="font-size:14px">{d}</button>)}</div>
+        <section class="card" style="gap:8px" aria-label={'حصص ' + DAYS[day]}>{times.map((t, i) => { const n = i + 1; const cur = tt[day + '-' + n] || '';
+          return <label key={n} class="row" style="gap:10px"><span style="min-width:92px"><b>الحصة {n}</b><span class="muted" style="display:block;margin:0;font-size:12px">{t.s} – {t.e}</span></span>
+            <select class="grow" style="min-height:44px" aria-label={'شعبة الحصة ' + n} value={String(cur)} onChange={(e) => setCell(n, e.target.value)}><option value="">— فارغة —</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>; })}</section>
+        <button class="btn alt sm press" onClick={() => setEdT(true)}><Icon d={P.clock} size={20} /><span>تعديل أوقات الحصص</span></button>
+        <section class="card" style="gap:10px"><h2 class="h2">تصدير إلى تقويم الهاتف</h2>
+          <p class="muted" style="margin:0;font-size:14px">يُنشئ ملفًا فيه حصصك الأسبوعية المتكررة مع تنبيه قبل كل حصة. افتحه بعد التنزيل ليُضاف إلى تقويم هاتفك، وتصلك التنبيهات حتى والتطبيق مغلق.</p>
+          <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">التنبيه قبل الحصة</span><select aria-label="التنبيه" value={String(alertMin)} onChange={(e) => setSetting('alertMin', +e.target.value)}>{[[0, 'بدون'], [2, '2 دقيقة'], [5, '5 دقائق'], [10, '10 دقائق'], [15, '15 دقيقة']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+          <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">يتكرر حتى</span><input type="date" aria-label="تاريخ نهاية التكرار" value={until} onInput={(e) => e.target.value && setSetting('ttUntil', e.target.value)} /></label>
+          <button class="btn press" disabled={!total} onClick={exportIcs}><Icon d={P.down} size={22} /><span>تنزيل ملف التقويم ({total} حصة)</span></button></section></>}
+    </div>
+    {edT && <TimesSheet times={times} close={() => setEdT(false)} />}</>;
+}
+function TimesSheet({ times, close }) {
+  const [v, setV] = useState(times.map((t) => ({ ...t })));
+  const set = (i, k, x) => setV(v.map((t, j) => (j === i ? { ...t, [k]: x } : t)));
+  async function save() { for (const t of v) if (!t.s || !t.e || toMin(t.e) <= toMin(t.s)) return; await setSetting('periodTimes', v); close(); }
+  const bad = v.some((t) => !t.s || !t.e || toMin(t.e) <= toMin(t.s));
+  return <Sheet onClose={close}><h2 class="h2">أوقات الحصص</h2><div class="muted" style="margin:0;font-size:13px">عدّل البداية والنهاية لتطابق جدول مدرستك.</div>
+    {v.map((t, i) => <div key={i} class="row" style="gap:8px"><b style="min-width:62px">الحصة {i + 1}</b><input type="time" aria-label={'بداية الحصة ' + (i + 1)} value={t.s} onInput={(e) => set(i, 's', e.target.value)} class="grow" /><span>–</span><input type="time" aria-label={'نهاية الحصة ' + (i + 1)} value={t.e} onInput={(e) => set(i, 'e', e.target.value)} class="grow" /></div>)}
+    {bad && <div class="muted" style="margin:0;color:var(--re-f)">نهاية كل حصة يجب أن تكون بعد بدايتها.</div>}
+    <button class="btn press" disabled={bad} onClick={save}>حفظ الأوقات</button></Sheet>;
+}
+function TodayPlan({ go, settings, classes }) {
+  const [now, setNow] = useState(() => new Date()); useEffect(() => { const t = setInterval(() => setNow(new Date()), 20000); return () => clearInterval(t); }, []);
+  const lessons = todayLessons(settings, classes); const m = now.getHours() * 60 + now.getMinutes(); const am = settings.alertMin == null ? 5 : settings.alertMin;
+  const st = (l) => (m >= toMin(l.e) ? 'done' : m >= toMin(l.s) ? 'now' : 'next'); const nextIdx = lessons.findIndex((l) => st(l) !== 'done');
+  const mins = (l) => toMin(l.s) - m;
+  const lbl = (l, i) => { const k = st(l); if (k === 'done') return 'انتهت'; if (k === 'now') return 'جارية الآن'; const d = mins(l); return i === nextIdx ? 'تبدأ بعد ' + (d >= 60 ? Math.floor(d / 60) + ' س و' + (d % 60) + ' د' : d + ' دقيقة') : 'تبدأ ' + l.s; };
+  const soon = nextIdx >= 0 && st(lessons[nextIdx]) === 'next' && mins(lessons[nextIdx]) <= Math.max(am, 5);
+  return <section class="sec"><div class="row"><div class="grow"><h2 class="h2">حصص اليوم</h2><div class="muted">من جدولك الدراسي</div></div><button class="btn alt sm press" onClick={() => go('timetable')}>الجدول</button></div>
+    {soon && <div class="card" role="alert" style="background:var(--okb,var(--selbg));font-weight:800">⏰ حصة {lessons[nextIdx].c.name} تبدأ بعد {mins(lessons[nextIdx])} دقيقة</div>}
+    {lessons.length === 0 ? <div class="card"><span class="muted" style="margin:0">{new Date().getDay() > 4 ? 'اليوم إجازة.' : 'لم تضف حصصًا لهذا اليوم بعد.'}</span><button class="btn alt sm press" onClick={() => go('timetable')}>ضبط الجدول الدراسي</button></div>
+      : lessons.map((l, i) => { const k = st(l); return <button key={l.n} class="card row-card press" style={k === 'done' ? 'opacity:.55' : k === 'now' ? 'outline:2px solid var(--acc,var(--pr))' : ''} onClick={() => go('session', { classId: l.c.id, period: l.n })}>
+        <div class="grow"><div class="rn">{l.c.name} · الحصة {l.n}</div><div class="muted">{l.s} – {l.e}</div></div><span class={'chip ' + (k === 'now' ? 'k-ma' : k === 'next' && i === nextIdx ? 'k-en' : 'k-su')}>{lbl(l, i)}</span></button>; })}
+  </section>;
+}
+
+function Session({ classId, period, go, notify, settings }) {
   const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
   if (!classId) return <>
     <Top title="الحصة" sub="اختر الشعبة" /><div class="body">
       {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>
         : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
-  return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
+  return <SessionRun key={classId + '_' + (period || 1)} classId={classId} period0={period} go={go} notify={notify} settings={settings} />;
 }
 const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['grp', 'مجموعات', P.users], ['end', 'الختام', P.flag]];
 const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {} };
@@ -349,11 +430,11 @@ function Quick({ students, status, qs, setQs, qi, setQi }) {
   </section>;
 }
 
-function SessionRun({ classId, go, notify, settings }) {
+function SessionRun({ classId, period0, go, notify, settings }) {
   const cls = useLive(() => db.classes.get(classId), [classId]);
   const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
   const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG; const phases = settings.phases || DEF_PHASES;
-  const [period, setPeriod] = useState(1); const date = todayISO(); const [tool, setTool] = useState('att'); const [ph, setPh] = useState(false);
+  const [period, setPeriod] = useState(period0 || 1); const date = todayISO(); const [tool, setTool] = useState('att'); const [ph, setPh] = useState(false);
   const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
   const [meta, setMeta] = useState({ done: 0, topic: '', note: '' }); const [qs, setQs] = useState([{ q: '', r: {} }]); const [qi, setQi] = useState(0);
   useEffect(() => { let off = false; (async () => {
@@ -643,7 +724,7 @@ export function App() {
   useEffect(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }, []);
   const go = (n, p = {}) => setR({ n, ...p });
   const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
-  const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings') ? 'today' : r.n;
+  const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings' || r.n === 'timetable') ? 'today' : r.n;
   const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['levels', 'المستويات', P.chart]];
   if (!rows) return null;
   if (r.n === 'welcome') return <Welcome go={go} date={dateLabel()} stats={stats} skip={!!settings.skipWelcome} setSkip={(v) => setSetting('skipWelcome', v)} />;
@@ -651,8 +732,9 @@ export function App() {
   return <>
     {r.n === 'today' && <Today go={go} settings={settings} />}
     {r.n === 'classes' && <Classes go={go} notify={notify} />}
-    {r.n === 'session' && <Session classId={r.classId} go={go} notify={notify} settings={settings} />}
+    {r.n === 'session' && <Session classId={r.classId} period={r.period} go={go} notify={notify} settings={settings} />}
     {r.n === 'search' && <Search go={go} />}
+    {r.n === 'timetable' && <Timetable go={go} notify={notify} settings={settings} />}
     {r.n === 'student' && <Student id={r.id} go={go} notify={notify} back={r.back} />}
     {r.n === 'levels' && <Levels go={go} notify={notify} settings={settings} />}
     {r.n === 'settings' && <Settings notify={notify} settings={settings} applyTheme={applyTheme} go={go} />}
