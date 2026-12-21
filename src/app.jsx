@@ -710,13 +710,16 @@ function HomeworkDetail({ a, back, notify }) {
 
 /* ---------------- Levels / grades ---------------- */
 function Levels({ go, notify, settings }) {
-  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const [more, setMore] = useState(false); const [sortLv, setSortLv] = useState(false); const gfile = useRef();
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const [more, setMore] = useState(false); const [rem, setRem] = useState(false); const [rep, setRep] = useState(false); const [sortLv, setSortLv] = useState(false); const gfile = useRef();
   const th = settings.th || DEF_TH; const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
   const data = useLive(async () => {
     if (!cur) return null; const students = await db.students.where('classId').equals(cur).sortBy('id'); const ass = (await db.assessments.where('classId').equals(cur).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
     const sc = await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray(); const by = {}; sc.forEach((x) => { by[x.studentId + '|' + x.assessmentId] = x.score; });
     const rows = students.map((s) => { const p = ass.filter((x) => by[s.id + '|' + x.id] != null).map((x) => (by[s.id + '|' + x.id] / x.max) * 100); return { s, c: classify(p, th) }; });
-    return { ass, rows, by, students };
+    const evs = students.length ? await db.evals.where('studentId').anyOf(students.map((x) => x.id)).toArray() : []; const sess = await db.sessions.where('classId').equals(cur).toArray();
+    const att = sess.length ? await db.attendance.where('sessionId').anyOf(sess.map((x) => x.id)).toArray() : []; const beh = {};
+    students.forEach((x) => { beh[x.id] = { p: 0, n: 0, ab: 0 }; }); evs.forEach((e) => { const b = beh[e.studentId]; if (b) { if (e.type === 'p') b.p++; else if (e.type === 'n') b.n++; } }); att.forEach((a) => { const b = beh[a.studentId]; if (b && a.status === 1) b.ab++; });
+    return { ass, rows, by, students, beh };
   }, [cur, th.en, th.ma, th.su], null);
   async function addAssessment() { const v = t.trim(), m = parseFloat(mx); if (!v || !(m > 0)) { notify('اكتب العنوان والدرجة الكبرى'); return; } const id = await db.assessments.add({ classId: cur, title: v, max: m, date: todayISO() }); setT(''); setAdding(false); setEnter({ id, title: v, max: m }); }
   const k = (key) => (data ? data.rows.filter((r) => r.c && r.c.k === key).length : 0);
@@ -741,12 +744,15 @@ function Levels({ go, notify, settings }) {
       {data && data.ass.length === 0 && <p class="muted">أضف أول تقويم (اختبار قصير أو نشاط) ثم أدخل الدرجات. يظهر التصنيف بعد تسجيل درجة واحدة على الأقل.</p>}
       {data && <><div class="row"><h2 class="h2 grow">الطلاب{filter !== 'all' && filter !== 'th' ? ' · ' + (KIND[filter] ? KIND[filter][0] : 'بلا درجات') : ''}</h2>
         {KIND[filter] && list.length > 0 && <button class="btn alt sm press" onClick={copyNames}>نسخ الأسماء</button>}<button class="btn alt sm press" aria-pressed={sortLv} style={sortLv ? 'background:var(--selbg)' : ''} onClick={() => setSortLv(!sortLv)}>ترتيب بالدرجة</button></div>
-        <div class="gtw"><table class="gt"><thead><tr><th class="gn">الطالب</th>{data.ass.map((x) => <th key={x.id}><button class="gh press" onClick={() => setEnter(x)} aria-label={'تعديل ' + x.title}><span>{x.title}</span><small>من {x.max}</small></button></th>)}<th class="gl">المستوى</th></tr></thead>
+        <div class="gtw"><table class="gt"><thead><tr><th class="gn">الطالب</th>{data.ass.map((x) => <th key={x.id}><button class="gh press" onClick={() => setEnter(x)} aria-label={'تعديل ' + x.title}><span>{x.title}</span><small>من {x.max}</small></button></th>)}<th class="gl">المستوى</th><th class="gb">المشاركة</th></tr></thead>
           <tbody>{list.map(({ s, c }) => <tr key={s.id}><td class="gn"><button class="gname press" onClick={() => go('student', { id: s.id, back: 'levels' })}><i class={'dot' + (c ? ' d-' + c.k : '')} />{short(s.name)}</button></td>
             {data.ass.map((x) => { const v = data.by[s.id + '|' + x.id]; return <td key={x.id + '-' + v}><input class="gc" type="number" inputmode="decimal" min="0" max={x.max} aria-label={'درجة ' + s.name + ' في ' + x.title} defaultValue={v != null ? v : ''} onBlur={(e) => saveCell(s, x, e.target)} /></td>; })}
-            <td class="gl">{c ? <span class={'chip ' + KIND[c.k][1]}>{c.mean}%{c.tr === 'up' ? <b class="tru" aria-label="في تحسّن"> ↑</b> : c.tr === 'down' ? <b class="trd" aria-label="في تراجع"> ↓</b> : null}</span> : <span class="muted">—</span>}</td></tr>)}</tbody></table></div>
+            <td class="gl">{c ? <span class={'chip ' + KIND[c.k][1]}>{c.mean}%{c.tr === 'up' ? <b class="tru" aria-label="في تحسّن"> ↑</b> : c.tr === 'down' ? <b class="trd" aria-label="في تراجع"> ↓</b> : null}</span> : <span class="muted">—</span>}</td>{(() => { const b = data.beh[s.id] || { p: 0, n: 0, ab: 0 }; return <td class="gb">{b.p + b.n + b.ab === 0 ? <span class="muted">—</span> : <><b class="tru">+{b.p}</b> <b class="trd">−{b.n}</b>{b.ab > 0 && <span class="gab" title="غياب"> غ{b.ab}</span>}</>}</td>; })()}</tr>)}</tbody></table></div>
+        <div style="display:flex;gap:8px"><button class="btn alt sm press grow" disabled={!list.some((r) => r.c && (r.c.k === 'su' || r.c.k === 're')) && !data.rows.some((r) => r.c && (r.c.k === 'su' || r.c.k === 're'))} onClick={() => setRem(true)}>مجموعات علاجية</button><button class="btn alt sm press grow" disabled={ranked === 0} onClick={() => setRep(true)}>تقرير الشعبة</button></div>
         {data.ass.length > 0 && <p class="muted" style="font-size:13px;margin:0">اكتب الدرجة في الخانة مباشرة، وتُحفظ تلقائيًا. اضغط عنوان العمود لإدخال الدرجات لكل الشعبة أو حذف التقويم.</p>}</>}</>}
     </div>
+    {rem && data && <RemedialSheet rows={data.rows} close={() => setRem(false)} notify={notify} />}
+    {rep && data && <ReportSheet rows={data.rows} ass={data.ass} by={data.by} cname={(classes.find((c) => c.id === cur) || {}).name || ''} th={th} close={() => setRep(false)} notify={notify} />}
     {more && <Sheet onClose={() => setMore(false)}><h2 class="h2">تصدير واستيراد</h2>
       <button class="btn alt press" onClick={async () => { setMore(false); await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
       <button class="btn alt press" onClick={() => { setMore(false); gfile.current.click(); }}><Icon d={P.down} size={20} /><span>استيراد درجات من Excel</span></button>
@@ -755,6 +761,54 @@ function Levels({ go, notify, settings }) {
       <label class="field"><span style="white-space:nowrap">الدرجة الكبرى</span><input type="number" inputmode="decimal" aria-label="الدرجة الكبرى" value={mx} onInput={(e) => setMx(e.target.value)} /></label><button class="btn press" onClick={addAssessment}>التالي: إدخال الدرجات</button></Sheet>}
     {gi && data && <GradesImport parsed={gi} students={data.students} cur={cur} close={() => setGi(null)} notify={notify} />}
     {enter && data && <ScoreSheet a={enter} students={data.students} by={data.by} close={() => setEnter(null)} notify={notify} />}</>;
+}
+function RemedialSheet({ rows, close, notify }) {
+  const [size, setSize] = useState(4); const [lead, setLead] = useState(true); const [seed, setSeed] = useState(1);
+  const need = rows.filter((r) => r.c && (r.c.k === 'su' || r.c.k === 're')).sort((a, b) => a.c.mean - b.c.mean);
+  const peers = rows.filter((r) => r.c && (r.c.k === 'en' || r.c.k === 'ma')).sort((a, b) => b.c.mean - a.c.mean);
+  const n = Math.max(1, Math.ceil(need.length / size)); const groups = Array.from({ length: n }, () => []); const base = Math.floor(need.length / n), extra = need.length % n; let k = 0;
+  groups.forEach((g, i) => { const c = base + (i < extra ? 1 : 0); g.push(...need.slice(k, k + c)); k += c; });
+  const rnd = (i) => { const x = Math.sin(seed * 9301 + i * 49297) * 233280; return x - Math.floor(x); };
+  const pool = peers.map((p, i) => ({ p, r: rnd(i) })).sort((a, b) => b.p.c.mean - a.p.c.mean); const top = pool.slice(0, Math.max(n, Math.min(pool.length, n * 2))).sort((a, b) => a.r - b.r).map((x) => x.p);
+  const leaders = groups.map((_, i) => (lead && top.length ? top[i % top.length] : null));
+  const text = groups.map((g, i) => 'المجموعة ' + (i + 1) + (leaders[i] ? ' (قائد: ' + short(leaders[i].s.name) + ')' : '') + ':\n' + g.map((r) => '- ' + r.s.name).join('\n')).join('\n\n');
+  return <Sheet onClose={close}><h2 class="h2">مجموعات علاجية</h2>
+    {need.length === 0 ? <p class="muted">لا يوجد طلاب في «يحتاج دعمًا» أو «علاجي» بعد.</p> : <>
+      <div class="muted" style="margin:0">{need.length} طالبًا يحتاجون دعمًا. المتقاربون في المستوى معًا، والمجموعات متساوية العدد.</div>
+      <div class="row"><span class="grow" style="font-weight:700">أعضاء المجموعة</span>{[3, 4, 5].map((x) => <button key={x} class="btn alt sm press" aria-pressed={size === x} style={size === x ? 'background:var(--selbg)' : ''} onClick={() => setSize(x)}>{x}</button>)}</div>
+      <label class="row" style="gap:8px"><input type="checkbox" checked={lead} onChange={() => setLead(!lead)} style="width:22px;height:22px" /><span class="grow" style="font-weight:700">قائد لكل مجموعة من الإثرائيين والمتمكنين</span>{lead && <button class="btn alt sm press" onClick={(e) => { e.preventDefault(); setSeed(seed + 1); }}>غيّر القادة</button>}</label>
+      {groups.map((g, i) => <div key={i} class="card" style="gap:6px;padding:12px"><b>المجموعة {i + 1}</b>{leaders[i] && <div style="font-weight:700;color:var(--ma-f)">★ القائد: {short(leaders[i].s.name)}</div>}
+        {g.map((r) => <div key={r.s.id} class="row" style="gap:8px"><i class={'dot d-' + r.c.k} /><span class="grow">{short(r.s.name)}</span><span class="muted" style="font-size:13px">{r.c.mean}%</span></div>)}</div>)}
+      <button class="btn press" onClick={async () => { try { await navigator.clipboard.writeText(text); notify('نُسخت المجموعات'); } catch (e) { notify('تعذّر النسخ'); } }}>نسخ المجموعات</button></>}</Sheet>;
+}
+function ReportSheet({ rows, ass, by, cname, th, close, notify }) {
+  const ranked = rows.filter((r) => r.c); const cnt = (k) => ranked.filter((r) => r.c.k === k).length; const mean = ranked.length ? Math.round(ranked.reduce((a, r) => a + r.c.mean, 0) / ranked.length) : 0;
+  const hi = ranked.reduce((m, r) => (!m || r.c.mean > m.c.mean ? r : m), null), lo = ranked.reduce((m, r) => (!m || r.c.mean < m.c.mean ? r : m), null);
+  const mastery = ranked.length ? Math.round(((cnt('en') + cnt('ma')) / ranked.length) * 100) : 0;
+  const per = ass.map((a) => { const v = rows.map((r) => by[r.s.id + '|' + a.id]).filter((x) => x != null); return { t: a.title, n: v.length, m: v.length ? Math.round((v.reduce((x, y) => x + y, 0) / v.length / a.max) * 100) : null }; });
+  const D = new Date().toLocaleDateString('ar-OM-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+  function png() {
+    const W = 1080, rowsN = per.length, H = 760 + rowsN * 64 + 80; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); const ff = getComputedStyle(document.body).fontFamily;
+    x.direction = 'rtl'; x.textAlign = 'right'; x.fillStyle = '#F4F6FB'; x.fillRect(0, 0, W, H); x.fillStyle = '#3B6CA8'; x.fillRect(0, 0, W, 200);
+    const T = (t, px, py, sz, col, w = 800, al = 'right') => { x.font = w + ' ' + sz + 'px ' + ff; x.fillStyle = col; x.textAlign = al; x.fillText(t, px, py); };
+    T('تقرير الشعبة ' + cname, W - 60, 100, 56, '#fff'); T(D + ' · ' + ranked.length + ' طالبًا مصنّفًا', W - 60, 160, 32, '#DCE6F5', 600);
+    const box = (i, label, val, col) => { const bw = 230, gx = 20, px = W - 60 - (i + 1) * bw - i * gx; x.fillStyle = '#fff'; x.beginPath(); x.roundRect(px, 240, bw, 170, 28); x.fill(); T(String(val), px + bw / 2, 330, 64, col, 800, 'center'); T(label, px + bw / 2, 385, 28, '#5A6475', 700, 'center'); };
+    box(0, 'المتوسط', mean + '%', '#1F2A44'); box(1, 'نسبة الإتقان', mastery + '%', '#1B8A4B'); box(2, 'أعلى متوسط', hi ? hi.c.mean + '%' : '—', '#3B6CA8'); box(3, 'أدنى متوسط', lo ? lo.c.mean + '%' : '—', '#C0392B');
+    T('توزيع المستويات', W - 60, 480, 38, '#1F2A44'); const lv = [['en', 'إثرائي', '#5B8DEF'], ['ma', 'متمكن', '#3DB985'], ['su', 'يحتاج دعمًا', '#E0A93B'], ['re', 'علاجي', '#E2705F']];
+    let px = W - 60; const tot = ranked.length || 1; lv.forEach(([k, l, col]) => { const w = Math.max(cnt(k) ? 8 : 0, (cnt(k) / tot) * 960); if (w) { x.fillStyle = col; x.beginPath(); x.roundRect(px - w, 510, w, 44, 10); x.fill(); } px -= w + 6; });
+    lv.forEach(([k, l, col], i) => { const lx = W - 60 - i * 240; x.fillStyle = col; x.fillRect(lx - 24, 590, 24, 24); T(l + ' ' + cnt(k), lx - 34, 612, 30, '#1F2A44', 700); });
+    T('متوسط كل تقويم', W - 60, 700, 38, '#1F2A44'); per.forEach((p, i) => { const y = 740 + i * 64; T(p.t, W - 60, y + 36, 30, '#1F2A44', 700); T(p.m == null ? '—' : p.m + '%', 60, y + 36, 32, '#3B6CA8', 800, 'left'); const bw = 420; x.fillStyle = '#E3E8F2'; x.beginPath(); x.roundRect(190, y + 12, bw, 26, 13); x.fill(); if (p.m != null) { x.fillStyle = '#3B6CA8'; x.beginPath(); x.roundRect(190 + bw - (bw * p.m) / 100, y + 12, Math.max(10, (bw * p.m) / 100), 26, 13); x.fill(); } });
+    T('مرافق الحصة', W / 2, H - 30, 24, '#8A93A6', 600, 'center');
+    c.toBlob((b) => { if (b) { download(b, 'تقرير الشعبة ' + cname.replace(/[\\/]/g, '-') + '.png'); notify('نُزّلت صورة التقرير'); } }, 'image/png');
+  }
+  return <Sheet onClose={close}><h2 class="h2">تقرير الشعبة {cname}</h2>
+    {ranked.length === 0 ? <p class="muted">أدخل درجات أولًا ليظهر التقرير.</p> : <>
+      <div class="lv4" style="grid-template-columns:repeat(2,1fr)"><div class="lv"><b>{mean}%</b><span>المتوسط</span></div><div class="lv"><b>{mastery}%</b><span>نسبة الإتقان (إثرائي + متمكن)</span></div>
+        <div class="lv"><b>{hi ? hi.c.mean + '%' : '—'}</b><span>أعلى متوسط{hi ? ': ' + short(hi.s.name) : ''}</span></div><div class="lv"><b>{lo ? lo.c.mean + '%' : '—'}</b><span>أدنى متوسط{lo ? ': ' + short(lo.s.name) : ''}</span></div></div>
+      <div class="dist" role="img" aria-label="توزيع المستويات">{['en', 'ma', 'su', 're'].map((k) => cnt(k) > 0 && <i key={k} class={'d-' + k} style={'flex:' + cnt(k)} />)}</div>
+      <div class="muted" style="margin:0">{['en', 'ma', 'su', 're'].map((k) => KIND[k][0] + ' ' + cnt(k)).join(' · ')}</div>
+      {per.map((p, i) => <div key={i} class="row" style="gap:8px"><span class="grow" style="font-weight:700">{p.t}</span><b>{p.m == null ? '—' : p.m + '%'}</b></div>)}
+      <button class="btn press" onClick={png}>حفظ التقرير كصورة</button></>}</Sheet>;
 }
 function matchStudent(name, students) {
   const n = norm(name); let f = students.find((s) => norm(s.name) === n); if (f) return f;

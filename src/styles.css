@@ -339,3 +339,4 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .nav button.mid{background:transparent;color:var(--qt);box-shadow:none}
 .nav button.mid[aria-current=page]{background:var(--acc);color:var(--onacc)}
 .nav button[aria-current=page]{background:var(--acc);color:var(--onacc)}
+.gb{min-width:78px;font-size:13px}.gab{color:#8a6d1d;font-weight:800}
