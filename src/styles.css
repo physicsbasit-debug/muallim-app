@@ -313,3 +313,9 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .evbar{gap:6px;padding:8px}
 .evrow{flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.evrow::-webkit-scrollbar{display:none}
 .evbar .tag{min-height:38px;padding:0 10px;font-size:13px;flex:0 0 auto;white-space:nowrap}
+
+.evbar{flex-direction:row;align-items:stretch;gap:6px;padding:6px;top:4px}
+.evb{min-height:52px;border-radius:14px;display:flex;align-items:center;gap:6px;padding:0 10px;font-weight:800;font-size:14px;background:var(--sf);border:2px solid var(--cb);color:var(--ink);flex:1 1 0;min-width:0;text-align:start}
+.evb .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.evb b{font-size:20px}
+.evb.p.on{background:var(--ma-b);color:var(--ma-f);border-color:var(--ma-f)}.evb.n.on{background:var(--re-b);color:var(--re-f);border-color:var(--re-f)}
+.evb.undo{flex:0 0 52px;justify-content:center;font-size:22px}.evb:disabled{opacity:.4}

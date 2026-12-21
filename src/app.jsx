@@ -552,8 +552,8 @@ function SessionRun({ classId, period0, go, notify, settings }) {
   const count = (v) => students.filter((s) => (status[s.id] || 0) === v).length;
   const upMeta = (o) => { setMeta({ ...meta, ...o }); setSaved(false); };
   const setQsS = (v) => { setQs(v); setSaved(false); };
-  const [auto, setAuto] = useState(0); const [delL, setDelL] = useState(false); const [mode, setMode] = useState('att'); const [act, setAct] = useState(null); const silent = useRef(false);
-  const actL = act || { t: 'p', label: pos[0] };
+  const [auto, setAuto] = useState(0); const [delL, setDelL] = useState(false); const [mode, setMode] = useState('att'); const [actT, setActT] = useState('p'); const [selP, setSelP] = useState(null); const [selN, setSelN] = useState(null); const [pk, setPk] = useState(null); const silent = useRef(false);
+  const actL = actT === 'p' ? { t: 'p', label: selP && pos.includes(selP) ? selP : pos[0] } : { t: 'n', label: selN && neg.includes(selN) ? selN : neg[0] };
   const rec = (id, t, label, src, replace) => { setEvs((prev) => { const list = (prev[id] || []).filter((e) => !(replace && e.src === src)); if (t) list.push({ t, label, src }); return { ...prev, [id]: list }; }); setAuto((a) => a + 1); };
   useEffect(() => { if (auto) { const q = silent.current; silent.current = false; save(q ? 'silent' : true); } }, [auto]);
   async function save(quiet) {
@@ -578,10 +578,10 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
         {tool === 'att' && <>
           <div class="seg" style="grid-template-columns:1fr 1fr" role="tablist" aria-label="وضع الشاشة"><button class="press" aria-pressed={mode === 'att'} onClick={() => setMode('att')}>حضور</button><button class="press" aria-pressed={mode === 'ev'} onClick={() => setMode('ev')}>تقييم</button></div>
-          {mode === 'ev' ? <div class="evbar" role="group" aria-label="اختر التقييم ثم اضغط الطلاب"><div style="font-size:13px;font-weight:700;color:var(--mut,#667)">اختر التقييم ثم اضغط الطلاب — كل ضغطة تسجّل تقييمًا جديدًا بلا حد</div>
-            <div class="evrow">{pos.map((l) => <button key={'p' + l} class={'tag press p' + (actL.t === 'p' && actL.label === l ? ' on' : '')} aria-pressed={actL.t === 'p' && actL.label === l} onClick={() => setAct({ t: 'p', label: l })}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
-            <div class="evrow">{neg.map((l) => <button key={'n' + l} class={'tag press n' + (actL.t === 'n' && actL.label === l ? ' on' : '')} aria-pressed={actL.t === 'n' && actL.label === l} onClick={() => setAct({ t: 'n', label: l })}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
-            <div style="display:flex;gap:8px"><button class="btn alt sm press grow" style="min-height:36px" onClick={() => setAdd(true)}>+ تقييم جديد</button><button class="btn alt sm press grow" style="min-height:36px" disabled={!taps.length} onClick={evUndo}>↶ تراجع</button><button class="btn alt sm press grow" style="color:var(--re-f);min-height:36px" onClick={() => setDelL(true)}>حذف تقييم</button></div></div>
+          {mode === 'ev' ? <div class="evbar" role="group" aria-label="التقييم الحالي">
+            {[['p', pos, selP, '+'], ['n', neg, selN, '−']].map(([t, arr, sv, sg]) => { const lab = t === 'p' ? (sv && arr.includes(sv) ? sv : arr[0]) : (sv && arr.includes(sv) ? sv : arr[0]); const on = actT === t;
+              return <button key={t} class={'evb press ' + t + (on ? ' on' : '')} aria-pressed={on} aria-label={(t === 'p' ? 'إيجابي: ' : 'سلبي: ') + lab} onClick={() => (on ? setPk(t) : setActT(t))}><b aria-hidden="true">{sg}</b><span class="grow">{lab || '—'}</span><span aria-hidden="true">▾</span></button>; })}
+            <button class="evb undo press" disabled={!taps.length} aria-label="تراجع عن آخر تقييم" onClick={evUndo}>↶</button></div>
           : <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>}
           <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const pp = e.filter((x) => x.t === 'p').length, qn = e.length - pp;
             return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={mode === 'ev' ? s.name + ': تسجيل ' + actL.label : s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => (mode === 'ev' ? evTap(s.id) : cycle(s))} style={mode === 'ev' && taps.length && taps[taps.length - 1].id === s.id ? 'outline:3px solid ' + (taps[taps.length - 1].t === 'p' ? 'var(--ma-f)' : 'var(--re-f)') : ''}>
@@ -616,6 +616,9 @@ function SessionRun({ classId, period0, go, notify, settings }) {
     {add && <Sheet onClose={() => setAdd(false)}><h2 class="h2">تقييم جديد</h2><label class="field"><input aria-label="نص التقييم" placeholder="مثال: أنجز المهمة قبل زملائه" value={nl} onInput={(e) => setNl(e.target.value)} /></label>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={nt === 'p'} onClick={() => setNt('p')}>+ إيجابي</button><button aria-pressed={nt === 'n'} onClick={() => setNt('n')}>− سلبي</button></div>
       <button class="btn press" onClick={addLabel}>إضافة</button></Sheet>}
+    {pk && <Sheet onClose={() => setPk(null)}><h2 class="h2">{pk === 'p' ? 'اختر التقييم الإيجابي' : 'اختر التقييم السلبي'}</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">{(pk === 'p' ? pos : neg).map((l) => <button key={l} class={'tag press ' + pk + (actL.t === pk && actL.label === l ? ' on' : '')} onClick={() => { (pk === 'p' ? setSelP : setSelN)(l); setActT(pk); setPk(null); }}><b aria-hidden="true" style="font-size:18px">{pk === 'p' ? '+' : '−'}</b>{l}</button>)}</div>
+      <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => { setNt(pk); setPk(null); setAdd(true); }}>+ تقييم جديد</button><button class="btn alt sm press grow" style="color:var(--re-f)" onClick={() => { setPk(null); setDelL(true); }}>حذف تقييم</button></div></Sheet>}
     {ph && <PhasesSheet phases={phases} close={() => setPh(false)} />}
   </>;
 }
