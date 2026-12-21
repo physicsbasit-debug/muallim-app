@@ -234,7 +234,7 @@ function PhasesSheet({ phases, close }) {
     <button class="btn press" disabled={!ok} onClick={async () => { await setSetting('phases', ps.map((p) => ({ n: p.n.trim(), m: Math.round(p.m) }))); close(); }}>حفظ</button></Sheet>;
 }
 
-function Pick({ classId, students, status, good }) {
+function Pick({ classId, students, status, rec }) {
   const key = 'picked_' + classId + '_' + todayISO();
   const [picked, setPicked] = useState([]); const [cur, setCur] = useState(null); const [spin, setSpin] = useState(null); const [done, setDone] = useState(false);
   useEffect(() => { getSetting(key, []).then(setPicked); }, [classId]);
@@ -245,7 +245,7 @@ function Pick({ classId, students, status, good }) {
     if (cand.length === 0) { base = []; cand = pool; }
     if (!cand.length) return;
     const ch = cand[Math.floor(Math.random() * cand.length)]; setDone(false);
-    const fin = async () => { setSpin(null); setCur(ch); const np = [...base, ch.id]; setPicked(np); await setSetting(key, np); };
+    const fin = async () => { setSpin(null); setCur(ch); setDone(false); const np = [...base, ch.id]; setPicked(np); await setSetting(key, np); };
     if (calm()) { fin(); return; }
     let n = 0; const t = setInterval(() => { setSpin(pool[Math.floor(Math.random() * pool.length)]); n++; if (n >= 11) { clearInterval(t); fin(); } }, 80);
   }
@@ -255,7 +255,10 @@ function Pick({ classId, students, status, good }) {
     <div class="pickbar" aria-hidden="true"><i style={'width:' + (pool.length ? Math.min(100, Math.round(picked.length / pool.length * 100)) : 0) + '%'} /></div>
     <div class={'pickname' + (spin ? ' spin' : '')} role="status" aria-live="polite">{shown ? <><Avatar name={shown.name} id={shown.id} size={84} /><b>{shown.name}</b></> : <span class="muted" style="margin:0">اضغط «اختر طالبًا»</span>}</div>
     <button class="btn acc press" disabled={pool.length === 0 || !!spin} onClick={go}><Icon d={P.shuf} size={22} /><span>{left.length === 0 && picked.length ? 'ابدأ دورًا جديدًا' : 'اختر طالبًا'}</span></button>
-    {cur && !spin && <button class="btn alt press" disabled={done} onClick={() => { good(cur.id); setDone(true); }}><Icon d={P.check} size={22} sw={2.6} /><span>{done ? 'سُجّلت له مشاركة إيجابية' : 'أجاب جيدًا: سجّل مشاركة إيجابية'}</span></button>}
+    {cur && !spin && <div class="seg" style="grid-template-columns:1fr 1fr" role="group" aria-label={'تقييم مشاركة ' + cur.name}>
+      <button class="press" style={done === 'p' ? 'background:var(--ma-b);color:var(--ma-f);border-color:var(--ma-f)' : ''} aria-pressed={done === 'p'} onClick={() => { rec(cur.id, 'p', 'مشاركة إيجابية', 'pick'); setDone('p'); }}>{done === 'p' ? '✓ ' : ''}مشاركة إيجابية</button>
+      <button class="press" style={done === 'n' ? 'background:var(--re-b);color:var(--re-f);border-color:var(--re-f)' : ''} aria-pressed={done === 'n'} onClick={() => { rec(cur.id, 'n', 'مشاركة غير إيجابية', 'pick'); setDone('n'); }}>{done === 'n' ? '✓ ' : ''}مشاركة غير إيجابية</button></div>}
+    {cur && !spin && done && <div class="muted" style="margin:0;font-size:13px;text-align:center">سُجّلت في سجل {cur.name.split(' ')[0]}. الضغط مجددًا يسجّل مشاركة أخرى.</div>}
     <div class="muted" style="margin:0;font-size:13px">لا يتكرر الاختيار حتى يأخذ كل حاضر دوره. الغائبون مستثنون.</div>
   </section>;
 }
@@ -272,7 +275,7 @@ function giveRoles(members, last) { // members sorted strongest first; returns r
   });
   return members.map((_, i) => roles[best[i]]);
 }
-function Groups({ classId, students, status, th, notify }) {
+function Groups({ classId, students, status, th, notify, rec }) {
   const day = 'groups_' + classId + '_' + todayISO(); const lastKey = 'lastRoles_' + classId;
   const [size, setSize] = useState(4); const [gs, setGs] = useState(null); const [sel, setSel] = useState(null);
   const lv = useLive(async () => { const ass = await db.assessments.where('classId').equals(classId).toArray(); const sc = ass.length ? await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray() : []; const mx = {}; ass.forEach((x) => { mx[x.id] = x.max; }); const by = {}; sc.forEach((x) => { (by[x.studentId] = by[x.studentId] || []).push((x.score / mx[x.assessmentId]) * 100); }); return by; }, [classId], {});
@@ -290,12 +293,17 @@ function Groups({ classId, students, status, th, notify }) {
     const bins = Array.from({ length: G }, () => []);
     order.forEach((x, i) => { const r = Math.floor(i / G), c = i % G; bins[r % 2 === 0 ? c : G - 1 - c].push(x); });
     const g = bins.map((m) => { m.sort((a, b) => score(b.id) - score(a.id)); const rl = giveRoles(m, last); return m.map((x, i) => ({ id: x.id, role: rl[i] })); });
+    (gs || []).forEach((m) => m.forEach((e) => { if (e.ok) rec(e.id, null, '', 'grp', true); }));
     setSel(null); await store(g, size);
   }
   function tap(gi, mi) {
     if (!sel) { setSel([gi, mi]); return; }
     if (sel[0] === gi && sel[1] === mi) { setSel(null); return; }
-    const g = gs.map((m) => m.map((e) => ({ ...e }))); const a = g[sel[0]][sel[1]], b = g[gi][mi]; const t = a.id; a.id = b.id; b.id = t; setSel(null); store(g, size);
+    const g = gs.map((m) => m.map((e) => ({ ...e }))); const a = g[sel[0]][sel[1]], b = g[gi][mi]; if (a.ok) rec(a.id, null, '', 'grp', true); if (b.ok) rec(b.id, null, '', 'grp', true); const t = a.id; a.id = b.id; b.id = t; a.ok = 0; b.ok = 0; setSel(null); store(g, size);
+  }
+  function rate(gi, mi, v) {
+    const g = gs.map((m) => m.map((e) => ({ ...e }))); const e = g[gi][mi]; e.ok = e.ok === v ? 0 : v;
+    rec(e.id, e.ok === 1 ? 'p' : e.ok === 2 ? 'n' : null, e.ok === 1 ? 'قام بدوره في المجموعة' : 'لم يقم بدوره في المجموعة', 'grp', true); store(g, size);
   }
   async function approve() { const last = await getSetting(lastKey, {}); gs.forEach((m) => m.forEach((e) => { last[e.id] = e.role; })); await setSetting(lastKey, last); notify('اعتُمدت الأدوار، ولن تتكرر لنفس الطالب في التشكيل القادم'); }
   const present = (id) => byId[id] && (status[id] || 0) !== 1;
@@ -306,11 +314,14 @@ function Groups({ classId, students, status, th, notify }) {
     <div class="seg" role="group" aria-label="حجم المجموعة">{[3, 4, 5].map((n) => <button key={n} class="press" aria-pressed={size === n} onClick={() => setSize(n)}>{n}</button>)}</div>
     <button class="btn acc press" disabled={pool.length < 2} onClick={make}><Icon d={P.shuf} size={22} /><span>{gs ? 'أعد التشكيل' : 'كوِّن المجموعات'}</span></button>
     {gs && <>
-      <div class="muted" style="margin:0;font-size:13px">اضغط اسم طالب ثم اسم آخر لتبديلهما بين المجموعات.</div>
+      <div class="muted" style="margin:0;font-size:13px">اضغط اسم طالب ثم اسم آخر لتبديلهما بين المجموعات. قيِّم قيام كل طالب بدوره، ويُحفظ التقييم في سجله.</div>
       {gs.map((m, gi) => { const mem = m.filter((e) => present(e.id)); const av = mem.length ? Math.round(mem.reduce((a, e) => a + score(e.id), 0) / mem.length) : null;
         return <div class="grp" key={gi}><div class="row"><b class="grow">المجموعة {gi + 1}</b>{av != null && <span class="chip k-en">متوسط المستوى {av}%</span>}</div>
-          {m.map((e, mi) => { const st = byId[e.id]; if (!st) return null; const k = info(e.id).k; const on = sel && sel[0] === gi && sel[1] === mi;
-            return <button key={e.id} class={'grow-r press' + (on ? ' on' : '')} aria-pressed={on} onClick={() => tap(gi, mi)} style={(status[e.id] || 0) === 1 ? 'opacity:.5' : ''}><Avatar name={st.name} id={st.id} size={34} /><span class="grow nm">{st.name}</span>{k && <span class={'chip ' + KIND[k][1]}>{KIND[k][0]}</span>}<span class="role">{e.role}</span></button>; })}
+          {m.map((e, mi) => { const st = byId[e.id]; if (!st) return null; const k = info(e.id).k; const on = sel && sel[0] === gi && sel[1] === mi; const ab = (status[e.id] || 0) === 1;
+            return <div key={e.id} class="gm"><button class={'grow-r press' + (on ? ' on' : '')} aria-pressed={on} onClick={() => tap(gi, mi)} style={ab ? 'opacity:.5' : ''}><Avatar name={st.name} id={st.id} size={34} /><span class="grow nm">{st.name}</span>{k && <span class={'chip ' + KIND[k][1]}>{KIND[k][0]}</span>}<span class="role">{e.role}</span></button>
+              {!ab && <div class="seg rt" style="grid-template-columns:1fr 1fr" role="group" aria-label={'تقييم دور ' + st.name}>
+                <button class="press" style={e.ok === 1 ? 'background:var(--ma-b);color:var(--ma-f);border-color:var(--ma-f)' : ''} aria-pressed={e.ok === 1} onClick={() => rate(gi, mi, 1)}>{e.ok === 1 ? '✓ ' : ''}قام بدوره</button>
+                <button class="press" style={e.ok === 2 ? 'background:var(--re-b);color:var(--re-f);border-color:var(--re-f)' : ''} aria-pressed={e.ok === 2} onClick={() => rate(gi, mi, 2)}>{e.ok === 2 ? '✓ ' : ''}لم يقم بدوره</button></div>}</div>; })}
         </div>; })}
       <button class="btn alt press" onClick={approve}>اعتماد الأدوار لهذه الحصة</button>
     </>}
@@ -363,15 +374,19 @@ function SessionRun({ classId, go, notify, settings }) {
   const count = (v) => students.filter((s) => (status[s.id] || 0) === v).length;
   const upMeta = (o) => { setMeta({ ...meta, ...o }); setSaved(false); };
   const setQsS = (v) => { setQs(v); setSaved(false); };
-  async function save() {
+  const [auto, setAuto] = useState(0); const [delL, setDelL] = useState(false);
+  const rec = (id, t, label, src, replace) => { setEvs((prev) => { const list = (prev[id] || []).filter((e) => !(replace && e.src === src)); if (t) list.push({ t, label, src }); return { ...prev, [id]: list }; }); setAuto((a) => a + 1); };
+  useEffect(() => { if (auto) save(true); }, [auto]);
+  async function save(quiet) {
     await db.transaction('rw', db.sessions, db.attendance, db.evals, db.quick, async () => {
       let s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); let id; const extra = { done: meta.done, topic: meta.topic.trim(), note: meta.note.trim() };
       if (s) { id = s.id; await db.sessions.update(id, extra); await db.attendance.where('sessionId').equals(id).delete(); await db.evals.where('sessionId').equals(id).delete(); await db.quick.where('sessionId').equals(id).delete(); } else id = await db.sessions.add({ classId, date, period, ...extra });
       await db.attendance.bulkAdd(students.map((st) => ({ sessionId: id, studentId: st.id, status: status[st.id] || 0 })));
       const rows = []; Object.keys(evs).forEach((sid) => evs[sid].forEach((e) => rows.push({ studentId: +sid, sessionId: id, date, type: e.t, label: e.label }))); if (rows.length) await db.evals.bulkAdd(rows);
       const qr = qs.filter((x) => x.q.trim() || Object.keys(x.r).length).map((x) => ({ sessionId: id, classId, date, q: x.q.trim(), r: x.r })); if (qr.length) await db.quick.bulkAdd(qr);
-    }); setSaved(true); setUndo(null); notify('تم حفظ الحصة');
+    }); setSaved(true); setUndo(null); notify(quiet === true ? 'حُفظ في سجل الطالب' : 'تم حفظ الحصة');
   }
+  async function delLabel(t, l) { await setSetting(t === 'p' ? 'posLabels' : 'negLabels', (t === 'p' ? pos : neg).filter((x) => x !== l)); }
   async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
   const selSt = students.find((s) => s.id === cur);
   const DONE = [[1, 'نُفِّذ كاملًا'], [2, 'نُفِّذ جزئيًا'], [3, 'لم يُنفَّذ']];
@@ -392,10 +407,10 @@ function SessionRun({ classId, go, notify, settings }) {
           <section class="card" aria-label="رصد المشاركة"><div style="font-size:15px;font-weight:800">رصد {selSt ? short(selSt.name) : ''}: اضغط لاختيار ما ينطبق</div>
             <div style="font-size:13px;font-weight:800;color:var(--ma-f)">إيجابي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{pos.map((l) => <button key={l} class={'tag press p' + (has('p', l) ? ' on' : '')} aria-pressed={has('p', l)} onClick={() => toggle('p', l)}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
             <div style="font-size:13px;font-weight:800;color:var(--re-f)">سلبي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{neg.map((l) => <button key={l} class={'tag press n' + (has('n', l) ? ' on' : '')} aria-pressed={has('n', l)} onClick={() => toggle('n', l)}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
-            <button class="btn alt sm press" onClick={() => setAdd(true)}>إضافة تقييم جديد إلى القائمة</button></section></>}
+            <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => setAdd(true)}>إضافة تقييم جديد</button><button class="btn alt sm press grow" style="color:var(--re-f)" onClick={() => setDelL(true)}>حذف تقييم</button></div></section></>}
         {tool === 'tmr' && <Timer key={JSON.stringify(phases)} phases={phases} onEdit={() => setPh(true)} />}
-        {tool === 'pick' && <Pick classId={classId} students={students} status={status} good={good} />}
-        {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} />}
+        {tool === 'pick' && <Pick classId={classId} students={students} status={status} rec={rec} />}
+        {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} rec={rec} />}
         {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
         {tool === 'end' && <section class="card" aria-label="ختام الحصة">
           <h2 class="h2">كيف سارت الحصة؟</h2>
@@ -408,7 +423,10 @@ function SessionRun({ classId, go, notify, settings }) {
     </div>
     <div style="padding:4px 20px 10px;display:flex;flex-direction:column;gap:8px">
       {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); }}>تراجع</button></div>}
-      <button class="btn sm press" onClick={save} disabled={students.length === 0}><Icon d={P.check} size={20} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
+      <button class="btn sm press" onClick={() => save()} disabled={students.length === 0}><Icon d={P.check} size={20} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
+    {delL && <Sheet onClose={() => setDelL(false)}><h2 class="h2">حذف تقييم من القائمة</h2><div class="muted" style="margin:0">اضغط على التقييم لحذفه. ما سُجّل سابقًا للطلاب يبقى في سجلاتهم.</div>
+      {[['p', pos, 'إيجابي'], ['n', neg, 'سلبي']].map(([t, arr, h]) => <div key={t}><div style={'font-size:13px;font-weight:800;margin:6px 0;color:var(--' + (t === 'p' ? 'ma' : 're') + '-f)'}>{h}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{arr.length === 0 && <span class="muted" style="margin:0">لا توجد تقييمات</span>}{arr.map((l) => <button key={l} class={'tag press ' + t} aria-label={'حذف ' + l} onClick={() => delLabel(t, l)}><b aria-hidden="true" style="font-size:18px">×</b>{l}</button>)}</div></div>)}
+      <button class="btn press" onClick={() => setDelL(false)}>تم</button></Sheet>}
     {add && <Sheet onClose={() => setAdd(false)}><h2 class="h2">تقييم جديد</h2><label class="field"><input aria-label="نص التقييم" placeholder="مثال: أنجز المهمة قبل زملائه" value={nl} onInput={(e) => setNl(e.target.value)} /></label>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={nt === 'p'} onClick={() => setNt('p')}>+ إيجابي</button><button aria-pressed={nt === 'n'} onClick={() => setNt('n')}>− سلبي</button></div>
       <button class="btn press" onClick={addLabel}>إضافة</button></Sheet>}
