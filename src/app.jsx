@@ -237,14 +237,17 @@ function Timetable({ go, notify, settings }) {
     {busy && <Sheet onClose={() => {}}><h2 class="h2">جارٍ قراءة الصورة…</h2><div class="pickbar" aria-hidden="true"><i style={'width:' + Math.round((busy.p || 0) * 100) + '%'} /></div><div class="muted" style="margin:0">قد يستغرق الأمر دقيقة. تحتاج هذه الخطوة إلى اتصال بالإنترنت.</div></Sheet>}
     {imp && <TTImport res={imp} classes={classes} close={() => setImp(null)} notify={notify} />}</>;
 }
+const PAL = ['#2F6FD0', '#D6452F', '#1E9E6A', '#9B4FD0', '#E08A00', '#0E9BB0', '#C2307F', '#6A8F1E', '#7A5A3A', '#4455C8', '#B8A000', '#D05A8F'];
 function shortName(c) { return classKey(c.name) || (c.name.length > 5 ? c.name.slice(0, 5) : c.name); }
 function TTGrid({ tt, classes, times, onSet, un = {}, today }) {
-  const [pick, setPick] = useState(null); const byId = Object.fromEntries(classes.map((c, i) => [c.id, { c, col: COL[i % COL.length] }]));
+  const [pick, setPick] = useState(null); const keyOf = (t) => classKey(t) || t;
+  const keys = [...new Set([...classes.map((c) => keyOf(c.name)), ...Object.values(un).map(keyOf)])].sort((x, y) => { const f = (k) => k.split('/').map(Number); const [a1, a2] = f(x), [b1, b2] = f(y); return (a1 - b1) || (a2 - b2) || (x < y ? -1 : 1); });
+  const colOf = (k) => PAL[keys.indexOf(k) % PAL.length]; const byId = Object.fromEntries(classes.map((c) => [c.id, { c, col: colOf(keyOf(c.name)) }]));
   return <><div class="ttg" role="table" aria-label="الجدول الأسبوعي">
-    <div class="ttr ttrh" role="row"><div class="ttd" role="columnheader" /><>{times.map((t, i) => <div key={i} class="ttc ttph" role="columnheader"><b>{i + 1}</b><span>{t.s}</span></div>)}</></div>
+    <div class="ttr ttrh" role="row"><div class="ttd" role="columnheader" />{times.map((t, i) => <div key={i} class="ttc ttph" role="columnheader"><b>{i + 1}</b><span>{t.s}</span></div>)}</div>
     {DAYS.map((dn, d) => <div key={d} class={'ttr' + (today === d ? ' tt-today' : '')} role="row"><div class="ttd" role="rowheader">{dn}</div>
-      {times.map((_, i) => { const n = i + 1, k = d + '-' + n, v = tt[k], o = v && byId[v]; const u = !o && un[k];
-        return <button key={n} role="cell" class={'ttc ttcell press' + (o ? ' on' : '') + (u ? ' unk' : '')} style={o ? 'border-inline-start-color:' + o.col : ''} aria-label={dn + ' الحصة ' + n + (o ? ' ' + o.c.name : ' فارغة')} onClick={() => setPick({ d, n })}>{o ? shortName(o.c) : (u ? <small>{u}</small> : '')}</button>; })}</div>)}
+      {times.map((_, i) => { const n = i + 1, k = d + '-' + n, v = tt[k], o = v && byId[v]; const u = !o && un[k]; const col = o ? o.col : (u ? colOf(keyOf(u)) : null);
+        return <button key={n} role="cell" class={'ttc ttcell press' + (col ? ' on' : '')} style={col ? 'background:' + col + '26;border-color:' + col + ';border-inline-start:6px solid ' + col : ''} aria-label={dn + ' الحصة ' + n + (o ? ' ' + o.c.name : ' فارغة')} onClick={() => setPick({ d, n })}>{o ? shortName(o.c) : (u ? keyOf(u).replace('/', '-') : '')}</button>; })}</div>)}
   </div>
   {pick && <Sheet onClose={() => setPick(null)}><h2 class="h2">{DAYS[pick.d]} — الحصة {pick.n}</h2>
     <div class="grid2">{classes.map((c) => <button key={c.id} class={'btn alt press' + (tt[pick.d + '-' + pick.n] === c.id ? ' sel' : '')} onClick={() => { onSet(pick.d, pick.n, c.id); setPick(null); }}>{c.name}</button>)}</div>
@@ -252,19 +255,19 @@ function TTGrid({ tt, classes, times, onSet, un = {}, today }) {
 }
 function TTImport({ res, classes, close, notify }) {
   const un0 = {}; const init = {}; res.cells.forEach((c) => { const k = c.d + '-' + c.p; const cl = matchClass(c.text, classes); if (cl) { if (!init[k]) init[k] = cl.id; } else if (!un0[k]) un0[k] = c.text; });
-  const [draft, setDraft] = useState(init); const [un, setUn] = useState(un0); const times = DEF_TIMES;
-  const nUn = Object.keys(un).filter((k) => !draft[k]).length; const total = Object.keys(draft).length;
-  const names = [...new Set(Object.keys(un).filter((k) => !draft[k]).map((k) => classKey(un[k]) || un[k]))];
-  async function makeClasses() { const d = { ...draft }; for (const nm of names) { const id = await db.classes.add({ name: nm }); Object.keys(un).forEach((k) => { if (!d[k] && (classKey(un[k]) || un[k]) === nm) d[k] = id; }); } setDraft(d); setUn({}); notify('أُنشئت ' + names.length + ' شعبة، أضف طلابها من «الصفوف»'); }
-  async function apply() { await setSetting('timetable', draft); notify('طُبّق الجدول المستورد (' + total + ' حصة)'); close(); }
-  const cl = useLive(() => db.classes.toArray(), [draft], classes);
+  const [draft, setDraft] = useState(init); const un = un0; const times = DEF_TIMES; const cl = useLive(() => db.classes.toArray(), [], classes);
+  const pend = Object.keys(un).filter((k) => !draft[k]); const names = [...new Set(pend.map((k) => classKey(un[k]) || un[k]))];
+  const total = Object.keys(draft).length + pend.length;
+  async function apply() {
+    const d = { ...draft }; for (const nm of names) { const ex = (await db.classes.toArray()).find((c) => classKey(c.name) === nm); const id = ex ? ex.id : await db.classes.add({ name: nm }); pend.forEach((k) => { if ((classKey(un[k]) || un[k]) === nm) d[k] = id; }); }
+    await setSetting('timetable', d); notify('طُبّق الجدول (' + Object.keys(d).length + ' حصة)' + (names.length ? '، وأُنشئت ' + names.length + ' شعبة جديدة' : '')); close();
+  }
   return <Sheet onClose={close}><h2 class="h2">مراجعة الجدول المستورد</h2>
-    <div class="muted" style="margin:0">عُرفت {total} حصة{nUn > 0 ? '، وبقيت ' + nUn + ' خانة بلا شعبة مطابقة (بلون أصفر). اضغط الخانة لاختيار الشعبة' : ''}.</div>
+    <div class="muted" style="margin:0">قُرئت {total} حصة. {names.length > 0 ? 'الشعب التي لا تطابق شعبك (' + names.join('، ') + ') ستُنشأ تلقائيًا عند التطبيق، ويمكنك تعديل أي خانة بالضغط عليها.' : 'اضغط أي خانة لتعديلها.'}</div>
     {res.note && <div class="card" style="padding:10px;font-size:14px">{res.note}</div>}
     <TTGrid tt={draft} classes={cl} times={times} un={un} onSet={(d, n, v) => { const t = { ...draft }; if (v) t[d + '-' + n] = +v; else delete t[d + '-' + n]; setDraft(t); }} />
-    {nUn > 0 && <button class="btn alt press" onClick={makeClasses}>إنشاء الشعب غير الموجودة ({names.join('، ')})</button>}
     <div class="muted" style="margin:0;font-size:13px">التطبيق يحلّ محل جدولك الحالي بالكامل.</div>
-    <button class="btn press" disabled={total === 0} onClick={apply}>تطبيق على الجدول</button></Sheet>;
+    <button class="btn press" disabled={total === 0} onClick={apply}>{names.length ? 'إنشاء الشعب وتطبيق الجدول' : 'تطبيق على الجدول'}</button></Sheet>;
 }
 function TimesSheet({ times, close }) {
   const [v, setV] = useState(times.map((t) => ({ ...t })));
