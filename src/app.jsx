@@ -181,7 +181,7 @@ function Session({ classId, go, notify, settings }) {
         : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
   return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
 }
-const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['end', 'الختام', P.flag]];
+const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['grp', 'مجموعات', P.users], ['end', 'الختام', P.flag]];
 const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {} };
 const mmss = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -257,6 +257,64 @@ function Pick({ classId, students, status, good }) {
     <button class="btn acc press" disabled={pool.length === 0 || !!spin} onClick={go}><Icon d={P.shuf} size={22} /><span>{left.length === 0 && picked.length ? 'ابدأ دورًا جديدًا' : 'اختر طالبًا'}</span></button>
     {cur && !spin && <button class="btn alt press" disabled={done} onClick={() => { good(cur.id); setDone(true); }}><Icon d={P.check} size={22} sw={2.6} /><span>{done ? 'سُجّلت له مشاركة إيجابية' : 'أجاب جيدًا: سجّل مشاركة إيجابية'}</span></button>}
     <div class="muted" style="margin:0;font-size:13px">لا يتكرر الاختيار حتى يأخذ كل حاضر دوره. الغائبون مستثنون.</div>
+  </section>;
+}
+
+/* ---------------- Balanced groups ---------------- */
+const ROLES = ['قائد المجموعة', 'المقرِّر', 'المتحدّث', 'مراقب الوقت', 'مسؤول الأدوات'];
+function perms(a) { if (a.length <= 1) return [a]; const out = []; a.forEach((x, i) => perms(a.slice(0, i).concat(a.slice(i + 1))).forEach((p) => out.push([x].concat(p)))); return out; }
+function giveRoles(members, last) { // members sorted strongest first; returns roles aligned with members
+  const n = members.length; const roles = ROLES.slice(0, n); while (roles.length < n) roles.push('عضو');
+  if (n > 7) return roles; let best = null, bc = Infinity;
+  perms(roles.map((_, i) => i)).forEach((pm) => { // pm[i] = role index for member i
+    let c = 0; pm.forEach((ri, i) => { const r = roles[ri]; if (last[members[i].id] === r) c += 10; if (r === ROLES[0]) c += i * 1.5; if (r === ROLES[2]) c += i * 0.4; });
+    if (c < bc) { bc = c; best = pm; }
+  });
+  return members.map((_, i) => roles[best[i]]);
+}
+function Groups({ classId, students, status, th, notify }) {
+  const day = 'groups_' + classId + '_' + todayISO(); const lastKey = 'lastRoles_' + classId;
+  const [size, setSize] = useState(4); const [gs, setGs] = useState(null); const [sel, setSel] = useState(null);
+  const lv = useLive(async () => { const ass = await db.assessments.where('classId').equals(classId).toArray(); const sc = ass.length ? await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray() : []; const mx = {}; ass.forEach((x) => { mx[x.id] = x.max; }); const by = {}; sc.forEach((x) => { (by[x.studentId] = by[x.studentId] || []).push((x.score / mx[x.assessmentId]) * 100); }); return by; }, [classId], {});
+  useEffect(() => { getSetting(day, null).then((v) => { if (v) { setGs(v.groups); setSize(v.size || 4); } }); }, [classId]);
+  const info = (id) => { const p = lv[id]; const c = p && p.length ? classify(p, th) : null; return c ? { m: c.mean, k: c.k } : { m: null, k: null }; };
+  const byId = Object.fromEntries(students.map((x) => [x.id, x]));
+  const pool = students.filter((x) => (status[x.id] || 0) !== 1);
+  const rated = pool.map((x) => info(x.id).m).filter((m) => m != null).sort((a, b) => a - b); const mid = rated.length ? rated[Math.floor(rated.length / 2)] : 60;
+  const score = (id) => { const m = info(id).m; return m == null ? mid : m; };
+  async function store(g, sz) { setGs(g); await setSetting(day, { groups: g, size: sz }); }
+  async function make() {
+    if (pool.length < 2) { notify('لا يكفي عدد الحاضرين'); return; }
+    const last = await getSetting(lastKey, {}); const G = Math.max(2, Math.ceil(pool.length / size));
+    const order = pool.map((x) => ({ x, v: score(x.id) + (Math.random() * 6 - 3) })).sort((a, b) => b.v - a.v).map((o) => o.x);
+    const bins = Array.from({ length: G }, () => []);
+    order.forEach((x, i) => { const r = Math.floor(i / G), c = i % G; bins[r % 2 === 0 ? c : G - 1 - c].push(x); });
+    const g = bins.map((m) => { m.sort((a, b) => score(b.id) - score(a.id)); const rl = giveRoles(m, last); return m.map((x, i) => ({ id: x.id, role: rl[i] })); });
+    setSel(null); await store(g, size);
+  }
+  function tap(gi, mi) {
+    if (!sel) { setSel([gi, mi]); return; }
+    if (sel[0] === gi && sel[1] === mi) { setSel(null); return; }
+    const g = gs.map((m) => m.map((e) => ({ ...e }))); const a = g[sel[0]][sel[1]], b = g[gi][mi]; const t = a.id; a.id = b.id; b.id = t; setSel(null); store(g, size);
+  }
+  async function approve() { const last = await getSetting(lastKey, {}); gs.forEach((m) => m.forEach((e) => { last[e.id] = e.role; })); await setSetting(lastKey, last); notify('اعتُمدت الأدوار، ولن تتكرر لنفس الطالب في التشكيل القادم'); }
+  const present = (id) => byId[id] && (status[id] || 0) !== 1;
+  const unrated = pool.filter((x) => info(x.id).m == null).length;
+  return <section class="card grpc" aria-label="مجموعات متوازنة">
+    <div class="muted" style="margin:0">{pool.length} طالبًا حاضرًا{unrated > 0 && pool.length > 0 ? '، منهم ' + unrated + ' بلا درجات يُعاملون كمتوسطي المستوى' : ''}</div>
+    <div class="muted" style="margin:0;font-weight:700">عدد الطلاب في المجموعة</div>
+    <div class="seg" role="group" aria-label="حجم المجموعة">{[3, 4, 5].map((n) => <button key={n} class="press" aria-pressed={size === n} onClick={() => setSize(n)}>{n}</button>)}</div>
+    <button class="btn acc press" disabled={pool.length < 2} onClick={make}><Icon d={P.shuf} size={22} /><span>{gs ? 'أعد التشكيل' : 'كوِّن المجموعات'}</span></button>
+    {gs && <>
+      <div class="muted" style="margin:0;font-size:13px">اضغط اسم طالب ثم اسم آخر لتبديلهما بين المجموعات.</div>
+      {gs.map((m, gi) => { const mem = m.filter((e) => present(e.id)); const av = mem.length ? Math.round(mem.reduce((a, e) => a + score(e.id), 0) / mem.length) : null;
+        return <div class="grp" key={gi}><div class="row"><b class="grow">المجموعة {gi + 1}</b>{av != null && <span class="chip k-en">متوسط المستوى {av}%</span>}</div>
+          {m.map((e, mi) => { const st = byId[e.id]; if (!st) return null; const k = info(e.id).k; const on = sel && sel[0] === gi && sel[1] === mi;
+            return <button key={e.id} class={'grow-r press' + (on ? ' on' : '')} aria-pressed={on} onClick={() => tap(gi, mi)} style={(status[e.id] || 0) === 1 ? 'opacity:.5' : ''}><Avatar name={st.name} id={st.id} size={34} /><span class="grow nm">{st.name}</span>{k && <span class={'chip ' + KIND[k][1]}>{KIND[k][0]}</span>}<span class="role">{e.role}</span></button>; })}
+        </div>; })}
+      <button class="btn alt press" onClick={approve}>اعتماد الأدوار لهذه الحصة</button>
+    </>}
+    <div class="muted" style="margin:0;font-size:13px">توزيع متعرّج حسب مستوى كل طالب فتتقارب متوسطات المجموعات. القائد من أقوى أعضاء المجموعة، والأدوار تتبدّل عن آخر تشكيل معتمد.</div>
   </section>;
 }
 
@@ -337,6 +395,7 @@ function SessionRun({ classId, go, notify, settings }) {
             <button class="btn alt sm press" onClick={() => setAdd(true)}>إضافة تقييم جديد إلى القائمة</button></section></>}
         {tool === 'tmr' && <Timer key={JSON.stringify(phases)} phases={phases} onEdit={() => setPh(true)} />}
         {tool === 'pick' && <Pick classId={classId} students={students} status={status} good={good} />}
+        {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} />}
         {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
         {tool === 'end' && <section class="card" aria-label="ختام الحصة">
           <h2 class="h2">كيف سارت الحصة؟</h2>

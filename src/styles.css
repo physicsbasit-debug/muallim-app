@@ -283,3 +283,11 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .wl-btn.main{color:var(--onacc)}.wl-seat{border-color:var(--ln);background:var(--sf)}.wl-seat i{background:var(--ln)}
 .wl-seat.p i{background:var(--ok)}.wl-seat.a i{background:var(--no)}.wl-seat.t i{background:var(--la)}.wl-seat.p,.wl-seat.a,.wl-seat.t{border-color:var(--ln)}
 .wl-btn,.wl-back{box-shadow:none}.wl-btn.line{background:transparent;color:var(--hfg);border:1px solid var(--hsub)}
+
+/* ===== مجموعات متوازنة ===== */
+.grpc{align-items:stretch;gap:12px}
+.grp{background:var(--chip,var(--selbg));border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.grow-r{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 10px;border-radius:14px;border:2px solid transparent;background:var(--sf);color:var(--ink);text-align:start;font:inherit}
+.grow-r.on{border-color:var(--acc,var(--pr))}
+.grow-r .nm{font-weight:700;line-height:1.3}
+.grow-r .role{font-size:12px;font-weight:800;color:var(--acc,var(--pr));white-space:nowrap}
