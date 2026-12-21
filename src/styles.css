@@ -360,3 +360,8 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .board .bn{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:28px;font-weight:700;line-height:1.3}
 .board .bn small{font-size:17px;font-weight:600;color:#9fb0c9}
 .board .many .bn{font-size:22px}.board .many .bn small{font-size:14px}.board .many .bh{font-size:21px}
+
+.lbar{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:var(--selbg);border:1px solid var(--ln,rgba(127,127,127,.25))}
+.lbar .lk{font-size:12px;opacity:.75;font-weight:700}.lbar .lt{font-weight:800;font-size:16px;line-height:1.4}
+.lbar.ok{background:var(--ma-b);color:var(--ma-f)}.lbar.late{background:var(--re-b);color:var(--re-f)}
+.lbar .btn{min-height:40px;padding:0 18px}

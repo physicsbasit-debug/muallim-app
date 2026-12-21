@@ -34,6 +34,21 @@ function useLive(fn, deps = [], init) {
   useEffect(() => { const s = liveQuery(fn).subscribe({ next: setV, error: () => {} }); return () => s.unsubscribe(); }, deps);
   return v;
 }
+async function shareBackup(notify) {
+  const blob = new Blob([JSON.stringify(await exportAll())], { type: 'application/json' }); const name = 'نسخة-مرافق-الحصة-' + todayISO() + '.json';
+  try { const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name }); else download(blob, name);
+  } catch (e) { if (e && e.name === 'AbortError') return false; download(blob, name); }
+  await setSetting('lastBackup', todayISO()); notify('حُفظت النسخة الاحتياطية'); return true;
+}
+const daysSince = (iso) => (iso ? Math.floor((new Date(todayISO()) - new Date(iso)) / 86400000) : null);
+function BackupNudge({ settings, notify, total }) {
+  const ds = daysSince(settings.lastBackup); const snoozed = settings.bkSnooze && settings.bkSnooze > todayISO();
+  if (!total || snoozed || (ds != null && ds < 7)) return null;
+  const later = () => { const d = new Date(); d.setDate(d.getDate() + 3); const p = (n) => String(n).padStart(2, '0'); setSetting('bkSnooze', d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())); };
+  return <section class="card" role="alert" style="gap:8px;background:var(--selbg)"><b>احفظ نسخة احتياطية</b><span class="muted" style="margin:0;font-size:14px">{ds == null ? 'لم تحفظ نسخة بعد.' : 'آخر نسخة قبل ' + ds + ' يومًا.'} بياناتك على هذا الهاتف فقط، وتضيع إن فُقد أو مُسحت بيانات المتصفح.</span>
+    <div style="display:flex;gap:8px"><button class="btn sm press grow" onClick={() => shareBackup(notify)}>حفظ نسخة الآن</button><button class="btn alt sm press" onClick={later}>لاحقًا</button></div></section>;
+}
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const dateLabel = () => new Date().toLocaleDateString('ar-OM-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -86,7 +101,7 @@ function Sheet({ children, onClose }) {
 }
 
 /* ---------------- Today ---------------- */
-function Today({ go, settings }) {
+function Today({ go, settings, notify }) {
   const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
   const todayN = useLive(() => db.sessions.where('date').equals(todayISO()).count(), [], 0);
   const needs = useLive(async () => {
@@ -111,6 +126,7 @@ function Today({ go, settings }) {
       <div class="hstats"><div><b>{classes.length}</b><span>شعب</span></div><div><b>{total}</b><span>طلاب</span></div><div><b>{todayN}</b><span>حصص اليوم</span></div></div>
     </Top>
     <div class="body">
+      <BackupNudge settings={settings} notify={notify} total={total} />
       {classes.length > 0 && <TodayPlan go={go} settings={settings} classes={classes} />}
       {classes.length > 0 && <PlanAlert go={go} settings={settings} classes={classes} />}
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
@@ -362,6 +378,15 @@ const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]
 const mmss = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// today's lesson from the plan, always visible in the session: tap to mark it taught
+function LessonBar({ classId, settings, upMeta, notify }) {
+  const pl = (settings.plans || {})[classId]; if (!pl || !pl.lessons || !pl.lessons.length) return null; const today = todayISO();
+  const doneToday = pl.lessons.filter((l) => l.done && l.doneDate === today).pop(); const nx = pl.lessons.find((l) => !l.done); const l = doneToday || nx; if (!l) return <div class="lbar"><span class="muted" style="margin:0">أنهيت كل دروس الخطة 🎉</span></div>;
+  const due = dueOf(l, pl.termStart); const late = !l.done && due && due < today;
+  const mark = async (v) => { await setSetting('plans', { ...settings.plans, [classId]: { ...pl, lessons: pl.lessons.map((x) => (x.id === l.id ? { ...x, done: v, doneDate: v ? today : null } : x)) } }); if (upMeta) upMeta(v ? { topic: l.title, done: 1 } : { done: 0 }); notify(v ? 'سُجّل «' + l.title + '» منفَّذًا' : 'أُلغي تنفيذ «' + l.title + '»'); };
+  return <div class={'lbar' + (l.done ? ' ok' : late ? ' late' : '')}><div class="grow"><div class="lk">{l.done ? '✓ نُفِّذ اليوم' : late ? '⚠ درس متأخر' : 'درس اليوم'}</div><div class="lt">{l.title}</div>{l.tool && <div class="lk">تقويم: {l.tool}</div>}</div>
+    <button class="btn sm press" onClick={() => mark(!l.done)}>{l.done ? 'تراجع' : 'تم'}</button></div>;
+}
 function Timer({ phases, onEdit }) {
   const [i, setI] = useState(0); const [rem, setRem] = useState(phases[0].m * 60); const [run, setRun] = useState(false); const [msg, setMsg] = useState('');
   const end = useRef(0); const lock = useRef(null);
@@ -586,6 +611,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       {students.length > 0 && <div role="status" class="hcount"><div class="g"><b>{count(0)}</b><span>حاضر</span></div><div class="r"><b>{count(1)}</b><span>غائب</span></div><div class="a"><b>{count(2)}</b><span>متأخر</span></div></div>}</Top>
     <div class="tools" role="tablist" aria-label="أدوات الحصة">{TOOLS.map(([k, l, d]) => <button key={k} role="tab" aria-selected={tool === k} class={'press' + (tool === k ? ' on' : '')} onClick={() => setTool(k)}><Icon d={d} size={22} /><span>{l}</span></button>)}</div>
     <div class="body">
+      <LessonBar classId={classId} settings={settings} upMeta={upMeta} notify={notify} />
       {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
         {tool === 'att' && <>
           <div class="seg" style="grid-template-columns:1fr 1fr" role="tablist" aria-label="وضع الشاشة"><button class="press" aria-pressed={mode === 'att'} onClick={() => setMode('att')}>حضور</button><button class="press" aria-pressed={mode === 'ev'} onClick={() => setMode('ev')}>تقييم</button></div>
@@ -605,7 +631,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
         {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} rec={rec} />}
         {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
         {tool === 'end' && <section class="card" aria-label="ختام الحصة">
-          {(() => { const pl = (settings.plans || {})[classId]; const nx = pl && pl.lessons.find((l) => !l.done); return nx ? <div class="card" style="background:var(--selbg);gap:6px"><div class="muted" style="margin:0;font-size:13px">الدرس التالي في خطتك</div><div style="font-weight:800">{nx.title}</div>
+          {(() => { const pl = (settings.plans || {})[classId]; const nx = pl && !pl.lessons.some((l) => l.done && l.doneDate === todayISO()) && pl.lessons.find((l) => !l.done); return nx ? <div class="card" style="background:var(--selbg);gap:6px"><div class="muted" style="margin:0;font-size:13px">الدرس التالي في خطتك</div><div style="font-weight:800">{nx.title}</div>
             <button class="btn sm press" onClick={async () => { await setSetting('plans', { ...settings.plans, [classId]: { ...pl, lessons: pl.lessons.map((l) => (l.id === nx.id ? { ...l, done: true, doneDate: todayISO() } : l)) } }); upMeta({ topic: nx.title, done: 1 }); notify('سُجّل «' + nx.title + '» منفَّذًا في خطتك'); }}>نُفِّذ كاملًا اليوم ✓</button></div> : null; })()}
           <h2 class="h2">كيف سارت الحصة؟</h2>
           <div class="seg" role="group" aria-label="تنفيذ الدرس">{DONE.map(([v, l]) => <button key={v} aria-pressed={meta.done === v} onClick={() => upMeta({ done: meta.done === v ? 0 : v })}>{l}</button>)}</div>
@@ -642,6 +668,43 @@ function Search({ go }) {
       {rows.map((s) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={46} /><div class="grow"><div style="font-size:18px;font-weight:800">{s.name}</div><div class="muted">الشعبة {s.cls}</div></div></button>)}
       {nq && rows.length === 0 && <div class="card"><span class="muted">لا يوجد طالب بهذا الاسم.</span></div>}</div></>;
 }
+// a shareable PNG progress card for one student (parent-facing: factual and encouraging, no comparison with others)
+async function studentCardPNG({ st, cls, att, evs, grades, cl, hw, sub, gender }, teacher) {
+  const f = gender === 'f'; const W = 1080; const c = document.createElement('canvas'); c.width = W; c.height = 2200; const x = c.getContext('2d'); const ff = getComputedStyle(document.body).fontFamily;
+  x.direction = 'rtl'; const T = (t, px, py, sz, col, w = 800, al = 'right') => { x.font = w + ' ' + sz + 'px ' + ff; x.fillStyle = col; x.textAlign = al; x.fillText(t, px, py); };
+  const wrap = (t, px, py, sz, col, maxW, lh, w = 600) => { x.font = w + ' ' + sz + 'px ' + ff; const ws = t.split(' '); let line = ''; let y = py; ws.forEach((wd) => { const tt = line ? line + ' ' + wd : wd; if (x.measureText(tt).width > maxW && line) { T(line, px, y, sz, col, w); y += lh; line = wd; } else line = tt; }); if (line) { T(line, px, y, sz, col, w); y += lh; } return y; };
+  const rr = (px, py, w, h, r, col) => { x.fillStyle = col; x.beginPath(); x.roundRect(px, py, w, h, r); x.fill(); };
+  x.fillStyle = '#F4F6FB'; x.fillRect(0, 0, W, 2200); x.fillStyle = '#3B6CA8'; x.fillRect(0, 0, W, 230);
+  T(st.name, W - 60, 110, 58, '#fff'); T((f ? 'الطالبة' : 'الطالب') + ' · الشعبة ' + (cls ? cls.name : '') + ' · ' + new Date().toLocaleDateString('ar-OM-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }), W - 60, 175, 30, '#DCE6F5', 600);
+  let y = 270; const tot = att.length; const n = (v) => att.filter((a) => a.status === v).length;
+  // level
+  rr(40, y, W - 80, 190, 28, '#fff'); const KC = { en: '#5B8DEF', ma: '#3DB985', su: '#E0A93B', re: '#E2705F' };
+  if (cl) { T('المستوى', W - 70, y + 60, 32, '#6B7488', 700); T(KIND[cl.k][0], W - 70, y + 135, 58, KC[cl.k]); T(cl.mean + '%', 110, y + 130, 78, '#1F2A44', 800, 'left'); T(TREND[cl.tr], 110, y + 170, 28, '#6B7488', 700, 'left'); }
+  else T('لا درجات مسجّلة بعد', W - 70, y + 110, 40, '#6B7488', 700);
+  y += 220;
+  // attendance
+  rr(40, y, W - 80, 260, 28, '#fff'); T('الحضور', W - 70, y + 60, 36, '#1F2A44'); T(tot ? 'من ' + tot + ' حصة' : 'لا حصص مسجّلة', 70, y + 60, 28, '#6B7488', 600, 'left');
+  [['حاضر', n(0), '#3DB985'], ['غائب', n(1), '#E2705F'], ['متأخر', n(2), '#E0A93B']].forEach(([l, v, col], i) => { const bw = 290, px = W - 70 - (i + 1) * bw - i * 20 + 0; rr(px, y + 95, bw, 130, 22, col + '22'); T(String(v), px + bw / 2, y + 170, 64, col, 800, 'center'); T(l, px + bw / 2, y + 212, 28, '#1F2A44', 700, 'center'); });
+  y += 290;
+  // participation
+  const np = evs.filter((e) => e.type === 'p'), nn = evs.length - np.length; const top = (arr) => { const m = {}; arr.forEach((e) => { m[e.label] = (m[e.label] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 3).map((q) => q[0]).join('، '); };
+  rr(40, y, W - 80, 60 + 90 + 90, 28, '#fff'); T('المشاركة والسلوك', W - 70, y + 60, 36, '#1F2A44');
+  let yy = y + 120; T('ما يُحمد له (' + np.length + ')', W - 70, yy, 30, '#1B8A4B', 800); yy = wrap(np.length ? top(np) : 'لم تُسجَّل بعد', W - 70, yy + 42, 28, '#1F2A44', W - 160, 40); 
+  yy += 20; const need = nn ? top(evs.filter((e) => e.type !== 'p')) : ''; T('ما يحتاج إلى تحسين (' + nn + ')', W - 70, yy, 30, '#C0392B', 800); yy = wrap(nn ? need : 'لا ملاحظات', W - 70, yy + 42, 28, '#1F2A44', W - 160, 40);
+  const boxH = yy - y + 10; rr(40, y, W - 80, boxH, 28, '#fff'); // redraw card background to fit, then text again
+  T('المشاركة والسلوك', W - 70, y + 60, 36, '#1F2A44'); yy = y + 120; T('ما يُحمد له (' + np.length + ')', W - 70, yy, 30, '#1B8A4B', 800); yy = wrap(np.length ? top(np) : 'لم تُسجَّل بعد', W - 70, yy + 42, 28, '#1F2A44', W - 160, 40); yy += 20; T('ما يحتاج إلى تحسين (' + nn + ')', W - 70, yy, 30, '#C0392B', 800); wrap(nn ? need : 'لا ملاحظات', W - 70, yy + 42, 28, '#1F2A44', W - 160, 40);
+  y += boxH + 30;
+  // grades
+  const gs = grades.slice(-4); if (gs.length) { rr(40, y, W - 80, 70 + gs.length * 62 + 20, 28, '#fff'); T('نتائج التقويمات', W - 70, y + 60, 36, '#1F2A44'); gs.forEach((g, i) => { const gy = y + 100 + i * 62; T(g.t, W - 70, gy + 30, 28, '#1F2A44', 700); T(g.p + '%', 70, gy + 30, 30, '#3B6CA8', 800, 'left'); rr(220, gy + 8, 360, 26, 13, '#E6EAF3'); rr(220, gy + 8, Math.max(8, 3.6 * g.p), 26, 13, '#3B6CA8'); }); y += 70 + gs.length * 62 + 50; }
+  if (hw) { T('الواجبات: سلّم ' + sub + ' من ' + hw, W - 60, y + 20, 30, '#1F2A44', 700); y += 60; }
+  const H = Math.max(y + 130, 900); const out = document.createElement('canvas'); out.width = W; out.height = H; out.getContext('2d').drawImage(c, 0, 0);
+  const g2 = out.getContext('2d'); g2.fillStyle = '#F4F6FB'; g2.fillRect(0, y + 20, W, H - y - 20); g2.direction = 'rtl'; g2.font = '700 28px ' + ff; g2.fillStyle = '#6B7488'; g2.textAlign = 'center'; g2.fillText((teacher ? 'معلم المادة: أ. ' + teacher + ' · ' : '') + 'مرافق الحصة', W / 2, H - 45);
+  return new Promise((res) => out.toBlob(res, 'image/png'));
+}
+async function shareImage(blob, name, notify) {
+  try { const file = new File([blob], name, { type: 'image/png' }); if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  download(blob, name); notify('نُزّلت البطاقة');
+}
 function Student({ id, go, notify, back }) {
   const [rep, setRep] = useState(null);
   const d = useLive(async () => {
@@ -675,6 +738,7 @@ function Student({ id, go, notify, back }) {
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={gender === 'm'} onClick={() => setSetting('gender', 'm')}>طالب</button><button aria-pressed={gender === 'f'} onClick={() => setSetting('gender', 'f')}>طالبة</button></div>
       <textarea id="reptext" aria-label="نص التقرير" key={rep + gender} style="min-height:240px;border:2px solid var(--cb);border-radius:16px;background:var(--sf);padding:12px;font-size:16px;line-height:1.8;resize:vertical" defaultValue={buildReport(rep, st.name, gender, { att, evs, grades, hw, sub, cl, cls: cls ? cls.name : '' })} />
       <div class="muted" style="font-size:13px">النص مولَّد من بياناتك المسجّلة فقط، وتستطيع تعديله قبل الإرسال.</div>
+      <button class="btn alt press" onClick={async () => { const t = await getSetting('teacherName', ''); const b = await studentCardPNG({ st, cls, att, evs, grades, cl, hw, sub, gender }, t); await shareImage(b, 'بطاقة ' + st.name.replace(/[\\/]/g, '-') + '.png', notify); }}>بطاقة صورة لولي الأمر (واتساب)</button>
       <button class="btn press" onClick={async () => { const el = document.getElementById('reptext'); try { await navigator.clipboard.writeText(el.value); notify('نُسخ النص'); } catch (e) { el.select(); notify('حدّد النص وانسخه يدويًا'); } }}>نسخ النص</button>
       <a class="btn alt sm press" target="_blank" rel="noopener" href="https://wa.me/" onClick={(e) => { e.currentTarget.href = 'https://wa.me/?text=' + encodeURIComponent(document.getElementById('reptext').value); }}>فتح واتساب بالنص (تختار المستلم بنفسك)</a>
     </Sheet>}</>;
@@ -874,8 +938,8 @@ function ScoreSheet({ a, students, by, close, notify }) {
 
 /* ---------------- Settings ---------------- */
 function Settings({ notify, settings, applyTheme, go }) {
-  const fileRef = useRef(); const [wipe, setWipe] = useState(false); const [nm, setNm] = useState(settings.teacherName || '');
-  async function restore(e) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await importAll(JSON.parse(await f.text())); notify('استُعيدت النسخة'); } catch (err) { notify(err.message || 'تعذّرت الاستعادة'); } }
+  const fileRef = useRef(); const [rs, setRs] = useState(null); const [wipe, setWipe] = useState(false); const [nm, setNm] = useState(settings.teacherName || '');
+  async function restore(e) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const o = JSON.parse(await f.text()); if (!o || o.app !== 'muallim') throw new Error('الملف ليس نسخة احتياطية من هذا التطبيق'); setRs(o); } catch (err) { notify(err.message || 'تعذّرت قراءة الملف'); } }
   const th = settings.theme || 'auto';
   return <><Top title="الإعدادات" sub="المظهر والنسخ الاحتياطي" back={() => go('today')} />
     <div class="body">
@@ -883,12 +947,17 @@ function Settings({ notify, settings, applyTheme, go }) {
       <section class="card"><h2 class="h2">المظهر</h2><div class="seg">{[['auto', 'تلقائي'], ['light', 'فاتح'], ['dark', 'داكن']].map(([k, l]) => <button key={k} aria-pressed={th === k} onClick={() => { setSetting('theme', k); applyTheme(k); }}>{l}</button>)}</div></section>
       <section class="card"><h2 class="h2">النسخ الاحتياطي</h2><p class="muted" style="margin:0">ينزّل ملفًا بكل بياناتك. احفظه في مكان آمن، فهو غير مشفّر في هذه النسخة.</p>
         <input ref={fileRef} type="file" accept=".json" onChange={restore} hidden />
-        <button class="btn sm press" onClick={async () => { download(new Blob([JSON.stringify(await exportAll())], { type: 'application/json' }), 'نسخة-مرافق-الحصة-' + todayISO() + '.json'); notify('نُزّلت النسخة'); }}>تنزيل نسخة احتياطية</button>
+        <button class="btn sm press" onClick={() => shareBackup(notify)}>حفظ / مشاركة نسخة احتياطية</button>
+        <div class="muted" style="margin:0;font-size:13px">{settings.lastBackup ? 'آخر نسخة: ' + settings.lastBackup + ' (قبل ' + daysSince(settings.lastBackup) + ' يومًا)' : 'لم تحفظ نسخة بعد.'} على الهاتف يظهر خيار الحفظ في Drive أو الإرسال عبر واتساب.</div>
         <button class="btn alt sm press" onClick={() => fileRef.current.click()}>استعادة من نسخة</button></section>
       <section class="card"><h2 class="h2">صفحة البداية</h2><div class="seg">{[[false, 'أظهرها عند الفتح'], [true, 'تخطَّها']].map(([k, l]) => <button key={String(k)} aria-pressed={!!settings.skipWelcome === k} onClick={() => setSetting('skipWelcome', k)}>{l}</button>)}</div><button class="btn alt sm press" onClick={() => go('about', { from: 'settings' })}>حول التطبيق</button></section>
       <section class="card" style="background:var(--selbg);color:var(--navf)"><h2 class="h2">خصوصية بياناتك</h2><span style="font-size:14px;line-height:1.7">أسماء الطلاب وحضورهم وتقييماتهم تبقى على هذا الجهاز فقط. لا حساب ولا خادم، ولا يُرسل شيء إلى أي جهة.</span></section>
       <button class="btn alt sm press" style="color:var(--re-f);border-color:var(--re-f)" onClick={() => setWipe(true)}>مسح كل البيانات من هذا الهاتف</button>
     </div>
+    {rs && <Sheet onClose={() => setRs(null)}><h2 class="h2">استعادة هذه النسخة؟</h2>
+      <p class="muted" style="margin:0">تاريخ النسخة: {rs.at ? new Date(rs.at).toLocaleString('ar-OM-u-nu-latn') : 'غير معروف'}. فيها {(rs.classes || []).length} شعبة و{(rs.students || []).length} طالبًا و{(rs.sessions || []).length} حصة.</p>
+      <p style="margin:0;color:var(--re-f);font-weight:700">ستُستبدل بياناتك الحالية بها بالكامل.</p>
+      <button class="btn press" style="background:var(--re-f);color:#fff" onClick={async () => { try { await importAll(rs); setRs(null); notify('استُعيدت النسخة'); } catch (err) { notify(err.message || 'تعذّرت الاستعادة'); } }}>نعم، استبدل بياناتي</button><button class="btn alt sm press" onClick={() => setRs(null)}>إلغاء</button></Sheet>}
     {wipe && <Sheet onClose={() => setWipe(false)}><h2 class="h2">مسح كل البيانات؟</h2><p class="muted" style="margin:0">ستُحذف الشعب والطلاب والحصص والتقييمات نهائيًا. نزّل نسخة احتياطية أولًا إن كنت تريدها.</p>
       <button class="btn press" style="background:var(--re-f);color:#fff" onClick={async () => { await wipeAll(); setWipe(false); notify('مُسحت البيانات'); }}>نعم، امسح</button><button class="btn alt sm press" onClick={() => setWipe(false)}>إلغاء</button></Sheet>}
   </>;
@@ -913,7 +982,7 @@ export function App() {
   if (r.n === 'welcome') return <Welcome go={go} date={dateLabel()} stats={stats} skip={!!settings.skipWelcome} setSkip={(v) => setSetting('skipWelcome', v)} />;
   if (r.n === 'about') return <About go={go} from={r.from} />;
   return <>
-    {r.n === 'today' && <Today go={go} settings={settings} />}
+    {r.n === 'today' && <Today go={go} settings={settings} notify={notify} />}
     {r.n === 'classes' && <Classes go={go} notify={notify} />}
     {r.n === 'session' && <Session classId={r.classId} period={r.period} go={go} notify={notify} settings={settings} />}
     {r.n === 'search' && <Search go={go} />}
