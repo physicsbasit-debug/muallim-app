@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
+import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
 
 const P = {
@@ -205,10 +206,16 @@ function buildICS(settings, classes, alertMin, until) {
 }
 function Timetable({ go, notify, settings }) {
   const classes = useClasses(); const tt = settings.timetable || {}; const times = settings.periodTimes || DEF_TIMES;
-  const [day, setDay] = useState(() => { const d = new Date().getDay(); return d > 4 ? 0 : d; }); const [edT, setEdT] = useState(false);
+  const [day, setDay] = useState(() => { const d = new Date().getDay(); return d > 4 ? 0 : d; }); const [edT, setEdT] = useState(false); const [imp, setImp] = useState(null); const [busy, setBusy] = useState(null); const xl = useRef(); const im = useRef();
   const alertMin = settings.alertMin == null ? 5 : settings.alertMin; const until = settings.ttUntil || '2027-06-30';
   const setCell = (n, v) => { const t = { ...tt }; if (v) t[day + '-' + n] = +v; else delete t[day + '-' + n]; setSetting('timetable', t); };
   const total = Object.keys(tt).filter((k) => classes.some((c) => c.id === tt[k])).length;
+  async function onXl(e) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = parseTimetableXlsx(await f.arrayBuffer()); if (!r) { notify('لم أجد جدولًا بأيام الأسبوع وأرقام الحصص في الملف'); return; } setImp(r); } catch (err) { notify('تعذّرت قراءة الملف'); } }
+  async function onImg(e) {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return; setBusy({ p: 0 });
+    try { const words = await ocrWords(f, (m) => setBusy({ p: m.progress })); const r = gridFromWords(words, classes); if (!r) { notify('لم أتمكن من قراءة أيام الأسبوع في الصورة. جرّب صورة أوضح أو ملف Excel'); return; } setImp(r); }
+    catch (err) { notify('تعذّر تشغيل قراءة الصور. تأكد من اتصالك بالإنترنت ثم أعد المحاولة'); } finally { setBusy(null); }
+  }
   function exportIcs() {
     if (!total) { notify('أضف حصصًا إلى الجدول أولًا'); return; }
     const { text, n } = buildICS(settings, classes, alertMin, until); download(new Blob([text], { type: 'text/calendar;charset=utf-8' }), 'جدول-مرافق-الحصة.ics'); notify('نُزّل ملف التقويم (' + n + ' حصة أسبوعيًا)');
@@ -220,6 +227,8 @@ function Timetable({ go, notify, settings }) {
         <section class="card" style="gap:8px" aria-label={'حصص ' + DAYS[day]}>{times.map((t, i) => { const n = i + 1; const cur = tt[day + '-' + n] || '';
           return <label key={n} class="row" style="gap:10px"><span style="min-width:92px"><b>الحصة {n}</b><span class="muted" style="display:block;margin:0;font-size:12px">{t.s} – {t.e}</span></span>
             <select class="grow" style="min-height:44px" aria-label={'شعبة الحصة ' + n} value={String(cur)} onChange={(e) => setCell(n, e.target.value)}><option value="">— فارغة —</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>; })}</section>
+        <input ref={xl} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onXl} /><input ref={im} type="file" accept="image/*" hidden onChange={onImg} />
+        <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => xl.current.click()}><Icon d={P.down} size={20} /><span>استيراد من Excel</span></button><button class="btn alt sm press grow" onClick={() => im.current.click()}><Icon d={P.down} size={20} /><span>استيراد من صورة</span></button></div>
         <button class="btn alt sm press" onClick={() => setEdT(true)}><Icon d={P.clock} size={20} /><span>تعديل أوقات الحصص</span></button>
         <section class="card" style="gap:10px"><h2 class="h2">تصدير إلى تقويم الهاتف</h2>
           <p class="muted" style="margin:0;font-size:14px">يُنشئ ملفًا فيه حصصك الأسبوعية المتكررة مع تنبيه قبل كل حصة. افتحه بعد التنزيل ليُضاف إلى تقويم هاتفك، وتصلك التنبيهات حتى والتطبيق مغلق.</p>
@@ -227,7 +236,25 @@ function Timetable({ go, notify, settings }) {
           <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">يتكرر حتى</span><input type="date" aria-label="تاريخ نهاية التكرار" value={until} onInput={(e) => e.target.value && setSetting('ttUntil', e.target.value)} /></label>
           <button class="btn press" disabled={!total} onClick={exportIcs}><Icon d={P.down} size={22} /><span>تنزيل ملف التقويم ({total} حصة)</span></button></section></>}
     </div>
-    {edT && <TimesSheet times={times} close={() => setEdT(false)} />}</>;
+    {edT && <TimesSheet times={times} close={() => setEdT(false)} />}
+    {busy && <Sheet onClose={() => {}}><h2 class="h2">جارٍ قراءة الصورة…</h2><div class="pickbar" aria-hidden="true"><i style={'width:' + Math.round((busy.p || 0) * 100) + '%'} /></div><div class="muted" style="margin:0">قد يستغرق الأمر دقيقة. تحتاج هذه الخطوة إلى اتصال بالإنترنت.</div></Sheet>}
+    {imp && <TTImport res={imp} classes={classes} close={() => setImp(null)} notify={notify} />}</>;
+}
+function TTImport({ res, classes, close, notify }) {
+  const init = (() => { const m = {}, un = {}; res.cells.forEach((c) => { const k = c.d + '-' + c.p; const cl = matchClass(c.text, classes); if (cl) { if (!m[k]) m[k] = cl.id; } else if (!un[k]) un[k] = c.text; }); return { m, un }; })();
+  const [draft, setDraft] = useState(init.m); const un = init.un; const [day, setDay] = useState(() => { const d = res.cells.map((c) => c.d).sort()[0]; return d == null ? 0 : d; });
+  const set = (n, v) => { const t = { ...draft }; if (v) t[day + '-' + n] = +v; else delete t[day + '-' + n]; setDraft(t); };
+  const nUn = Object.keys(un).filter((k) => !draft[k]).length; const total = Object.keys(draft).length;
+  async function apply() { await setSetting('timetable', draft); notify('طُبّق الجدول المستورد (' + total + ' حصة)'); close(); }
+  return <Sheet onClose={close}><h2 class="h2">مراجعة الجدول المستورد</h2>
+    <div class="muted" style="margin:0">عُرفت {total} حصة{nUn > 0 ? '، و' + nUn + ' خانة قُرئ فيها نص لا يطابق شعبة (ظاهرة بعبارة «قُرئ»)' : ''}. صحّح أو أكمل ما ينقص ثم اضغط تطبيق.</div>
+    {res.note && <div class="card" style="padding:10px;background:var(--lab,var(--selbg));font-size:14px">{res.note}</div>}
+    <div class="seg" style="grid-template-columns:repeat(5,1fr)" role="tablist" aria-label="أيام الأسبوع">{DAYS.map((d, i) => <button key={d} class="press" aria-pressed={day === i} onClick={() => setDay(i)} style="font-size:13px">{d}</button>)}</div>
+    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => { const k = day + '-' + n; return <label key={n} class="row" style="gap:8px"><span style="min-width:62px;font-weight:800">الحصة {n}</span>
+      <select class="grow" style="min-height:44px" aria-label={'شعبة الحصة ' + n} value={String(draft[k] || '')} onChange={(e) => set(n, e.target.value)}><option value="">— فارغة —</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      {un[k] && !draft[k] && <span class="chip k-su">قُرئ: {un[k]}</span>}</label>; })}
+    <div class="muted" style="margin:0;font-size:13px">التطبيق يحلّ محل جدولك الحالي بالكامل.</div>
+    <button class="btn press" disabled={total === 0} onClick={apply}>تطبيق على الجدول</button></Sheet>;
 }
 function TimesSheet({ times, close }) {
   const [v, setV] = useState(times.map((t) => ({ ...t })));
