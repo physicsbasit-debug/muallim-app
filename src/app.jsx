@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
 import { db, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob } from './excel.js';
+import { Welcome, About } from './welcome.jsx';
 
 const P = {
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', users: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2 20a7 7 0 0114 0M17 4.5a3.5 3.5 0 010 6.5M19 20a6 6 0 00-3-5.2',
@@ -373,6 +374,7 @@ function Settings({ notify, settings, applyTheme, go }) {
         <input ref={fileRef} type="file" accept=".json" onChange={restore} hidden />
         <button class="btn sm press" onClick={async () => { download(new Blob([JSON.stringify(await exportAll())], { type: 'application/json' }), 'نسخة-مرافق-الحصة-' + todayISO() + '.json'); notify('نُزّلت النسخة'); }}>تنزيل نسخة احتياطية</button>
         <button class="btn alt sm press" onClick={() => fileRef.current.click()}>استعادة من نسخة</button></section>
+      <section class="card"><h2 class="h2">صفحة البداية</h2><div class="seg">{[[false, 'أظهرها عند الفتح'], [true, 'تخطَّها']].map(([k, l]) => <button key={String(k)} aria-pressed={!!settings.skipWelcome === k} onClick={() => setSetting('skipWelcome', k)}>{l}</button>)}</div><button class="btn alt sm press" onClick={() => go('about', { from: 'settings' })}>حول التطبيق</button></section>
       <section class="card" style="background:var(--selbg);color:var(--navf)"><h2 class="h2">خصوصية بياناتك</h2><span style="font-size:14px;line-height:1.7">أسماء الطلاب وحضورهم وتقييماتهم تبقى على هذا الجهاز فقط. لا حساب ولا خادم، ولا يُرسل شيء إلى أي جهة.</span></section>
       <button class="btn alt sm press" style="color:var(--re-f);border-color:var(--re-f)" onClick={() => setWipe(true)}>مسح كل البيانات من هذا الهاتف</button>
     </div>
@@ -383,16 +385,22 @@ function Settings({ notify, settings, applyTheme, go }) {
 
 /* ---------------- Shell ---------------- */
 export function App() {
-  const [r, setR] = useState({ n: 'today' }); const [toast, setToast] = useState('');
-  const settingsRows = useLive(() => db.settings.toArray(), [], []);
+  const [r, setR] = useState({ n: 'welcome' }); const [toast, setToast] = useState('');
+  const rows = useLive(() => db.settings.toArray(), [], null); const settingsRows = rows || [];
+  const stats = useLive(async () => { const c = await db.classes.count(); const s = await db.students.count(); return c ? { c, s } : null; }, [], null);
+  const booted = useRef(false);
   const settings = Object.fromEntries(settingsRows.map((s) => [s.key, s.value]));
   const applyTheme = (k) => { const dark = k === 'dark' || (k !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; };
   useEffect(() => { applyTheme(settings.theme || 'auto'); }, [settings.theme]);
+  useEffect(() => { if (rows && !booted.current) { booted.current = true; if (settings.skipWelcome) setR({ n: 'today' }); } }, [rows]);
   useEffect(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }, []);
   const go = (n, p = {}) => setR({ n, ...p });
   const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
   const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings') ? 'today' : r.n;
   const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['homework', 'الواجبات', P.book], ['levels', 'المستويات', P.chart]];
+  if (!rows) return null;
+  if (r.n === 'welcome') return <Welcome go={go} date={dateLabel()} stats={stats} skip={!!settings.skipWelcome} setSkip={(v) => setSetting('skipWelcome', v)} />;
+  if (r.n === 'about') return <About go={go} from={r.from} />;
   return <>
     {r.n === 'today' && <Today go={go} settings={settings} />}
     {r.n === 'classes' && <Classes go={go} notify={notify} />}
