@@ -181,7 +181,7 @@ function Session({ classId, go, notify, settings }) {
         : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
   return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
 }
-const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['qa', 'تقويم', P.ask], ['end', 'الختام', P.flag]];
+const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['end', 'الختام', P.flag]];
 const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {} };
 const mmss = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -387,7 +387,6 @@ function Student({ id, go, notify, back }) {
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{c(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{c(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{c(2)}</b><span>متأخر</span></div></div>
       {cl ? <div class="card"><div class="row"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><span class="grow" /><b style="font-size:22px">{cl.mean}%</b></div>
         <div class="muted">متوسط {cnt2(grades.length)}: {grades.map((g) => g.p + '%').join('، ')}</div></div> : <div class="card"><span class="muted">لا درجات مسجّلة بعد، فلا تصنيف. أضف تقويمًا من تبويب «المستويات».</span></div>}
-      <div class="card"><div class="row"><span class="grow" style="font-weight:800">الواجبات</span><b>{hw ? sub + ' من ' + hw : '—'}</b></div></div>
       <div class="muted" style="margin-top:-8px">{att.length ? 'من ' + att.length + ' حصة محفوظة' : 'لا حصص محفوظة بعد'}</div>
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{np}</b><span>تقييم إيجابي</span></div><div class="stat k-re"><b>{nn}</b><span>تقييم سلبي</span></div></div>
       <button class="btn press" onClick={() => setRep('teacher')}><Icon d={P.doc} size={22} /><span>إعداد تقرير</span></button>
@@ -530,7 +529,7 @@ export function App() {
   const go = (n, p = {}) => setR({ n, ...p });
   const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
   const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings') ? 'today' : r.n;
-  const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['homework', 'الواجبات', P.book], ['levels', 'المستويات', P.chart]];
+  const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['levels', 'المستويات', P.chart]];
   if (!rows) return null;
   if (r.n === 'welcome') return <Welcome go={go} date={dateLabel()} stats={stats} skip={!!settings.skipWelcome} setSkip={(v) => setSetting('skipWelcome', v)} />;
   if (r.n === 'about') return <About go={go} from={r.from} />;
@@ -540,7 +539,6 @@ export function App() {
     {r.n === 'session' && <Session classId={r.classId} go={go} notify={notify} settings={settings} />}
     {r.n === 'search' && <Search go={go} />}
     {r.n === 'student' && <Student id={r.id} go={go} notify={notify} back={r.back} />}
-    {r.n === 'homework' && <Homework go={go} notify={notify} />}
     {r.n === 'levels' && <Levels go={go} notify={notify} settings={settings} />}
     {r.n === 'settings' && <Settings notify={notify} settings={settings} applyTheme={applyTheme} go={go} />}
     {toast && <div role="status" aria-live="polite" style="position:fixed;inset-inline:20px;top:calc(12px + env(safe-area-inset-top));max-width:520px;margin:0 auto;background:var(--tb);color:var(--tf);border-radius:14px;padding:12px 16px;font-weight:700;text-align:center;z-index:20">{toast}</div>}
