@@ -3,6 +3,7 @@ import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
 import { parsePlanXlsx, parsePlanPdf, planStats, dueOf } from './plan.js';
+const byName = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true });
 import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass, classKey } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
 
@@ -86,7 +87,7 @@ function Sheet({ children, onClose }) {
 
 /* ---------------- Today ---------------- */
 function Today({ go, settings }) {
-  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
+  const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
   const todayN = useLive(() => db.sessions.where('date').equals(todayISO()).count(), [], 0);
   const needs = useLive(async () => {
     const students = await db.students.toArray(); const cl = Object.fromEntries((await db.classes.toArray()).map((c) => [c.id, c.name]));
@@ -114,7 +115,7 @@ function Today({ go, settings }) {
       {classes.length > 0 && <PlanAlert go={go} settings={settings} classes={classes} />}
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
         : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
-          <div class="cgrid">{classes.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null ? <span class="clast">حضور آخر حصة {c.last}%</span> : <span class="clast ph" aria-hidden="true">&nbsp;</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
+          <div class="cgrid">{classes.slice().map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null ? <span class="clast">حضور آخر حصة {c.last}%</span> : <span class="clast ph" aria-hidden="true">&nbsp;</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
       <section class="sec"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
         {needs.length === 0 ? <div class="card"><span class="muted" style="margin:0">لا توجد مؤشرات بعد. تظهر هنا أسماء من تتكرر غيباتهم أو تقييماتهم السلبية حين تسجّل حصصًا.</span></div>
           : needs.map((n) => <button key={n.st.id} class="card row-card press" onClick={() => go('student', { id: n.st.id })}><Avatar name={n.st.name} id={n.st.id} size={52} /><div class="grow"><div class="rn">{short(n.st.name)}</div><div class="muted">{n.cls}</div><div class="why">{n.why.map((w) => <span key={w} class="chip k-su">{w}</span>)}</div></div></button>)}</section>
@@ -123,7 +124,7 @@ function Today({ go, settings }) {
 
 /* ---------------- Classes + import ---------------- */
 function Classes({ go, notify }) {
-  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
+  const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
   const [preview, setPreview] = useState(null); const [del, setDel] = useState(null); const [adding, setAdding] = useState(null); const [nm, setNm] = useState('');
   const fileRef = useRef();
   async function onFile(e) {
@@ -349,7 +350,7 @@ function TodayPlan({ go, settings, classes }) {
 }
 
 function Session({ classId, period, go, notify, settings }) {
-  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
   if (!classId) return <>
     <Top title="الحصة" sub="اختر الشعبة" /><div class="body">
       {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>
