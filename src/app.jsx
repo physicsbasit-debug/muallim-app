@@ -18,6 +18,10 @@ function Avatar({ name, id, size = 48 }) {
   const c = (isDark() ? AVD : AV)[Math.abs(id || 0) % 6];
   return <span class="av" aria-hidden="true" style={'width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.38) + 'px;color:' + c[0] + ';background:' + c[1]}>{name.trim().slice(0, 2)}</span>;
 }
+async function lastAttendance(cid) {
+  const ss = (await db.sessions.where('classId').equals(cid).toArray()).sort((a, b) => (a.date + a.period < b.date + b.period ? 1 : -1)); if (!ss.length) return null;
+  const at = await db.attendance.where('sessionId').equals(ss[0].id).toArray(); if (!at.length) return null; return Math.round((at.filter((a) => a.status !== 1).length / at.length) * 100);
+}
 const cnt = (n) => (n === 1 ? 'طالب واحد' : n === 2 ? 'طالبان' : n <= 10 ? n + ' طلاب' : n + ' طالبًا');
 const cnt2 = (n) => (n === 1 ? 'تقويم واحد' : n === 2 ? 'تقويمين' : n <= 10 ? n + ' تقويمات' : n + ' تقويمًا');
 const short = (n) => n.trim().split(/\s+/).slice(0, 2).join(' ');
@@ -64,9 +68,15 @@ function buildReport(kind, name, gender, d) {
   return L.join('\n');
 }
 
-function Top({ title, sub, back, right }) {
-  return <div class="top">{back && <button class="iconbtn press" aria-label="رجوع" onClick={back}><span style="transform:scaleX(-1);display:flex"><Icon d={P.back} sw={2.2} /></span></button>}
-    <div class="grow"><h1>{title}</h1>{sub && <div class="sub">{sub}</div>}</div>{right}</div>;
+const COL = ['#0E7A6E', '#4056C4', '#CF4A3A', '#A8680A', '#7040B5'];
+const colOf = (id) => COL[Math.abs(id || 0) % COL.length];
+function Ring({ pct, size = 68, color, label }) {
+  const r = (size - 10) / 2, c = 2 * Math.PI * r, m = size / 2;
+  return <div class="ring" role="img" aria-label={label + ' ' + pct + '%'} style={'width:' + size + 'px;height:' + size + 'px'}><svg width={size} height={size} viewBox={'0 0 ' + size + ' ' + size} aria-hidden="true"><circle cx={m} cy={m} r={r} fill="none" stroke="var(--ln)" stroke-width="7" /><circle cx={m} cy={m} r={r} fill="none" stroke={color} stroke-width="7" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - pct / 100)} transform={'rotate(-90 ' + m + ' ' + m + ')'} /></svg><b>{pct}%</b></div>;
+}
+function Top({ title, sub, back, right, children, big }) {
+  return <header class={'hero' + (big ? ' big' : '')}><div class="hero-r">{back && <button class="iconbtn press" aria-label="رجوع" onClick={back}><span style="transform:scaleX(-1);display:flex"><Icon d={P.back} sw={2.2} /></span></button>}
+    <div class="grow"><h1>{title}</h1>{sub && <div class="sub">{sub}</div>}</div>{right}</div>{children}</header>;
 }
 function Sheet({ children, onClose }) {
   return <div class="sheet" onClick={(e) => e.target === e.currentTarget && onClose()}><div role="dialog" aria-modal="true">{children}</div></div>;
@@ -74,7 +84,8 @@ function Sheet({ children, onClose }) {
 
 /* ---------------- Today ---------------- */
 function Today({ go, settings }) {
-  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
+  const todayN = useLive(() => db.sessions.where('date').equals(todayISO()).count(), [], 0);
   const needs = useLive(async () => {
     const students = await db.students.toArray(); const cl = Object.fromEntries((await db.classes.toArray()).map((c) => [c.id, c.name]));
     const d = new Date(); d.setDate(d.getDate() - 14); const p = (n) => String(n).padStart(2, '0'); const since = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
@@ -90,23 +101,25 @@ function Today({ go, settings }) {
     }
     return out.sort((a, b) => b.why.length - a.why.length).slice(0, 5);
   }, [], []);
-  const name = settings.teacherName;
+  const name = settings.teacherName; const total = classes.reduce((a, c) => a + c.n, 0);
   return <>
-    <div class="top" style="flex-direction:column;align-items:stretch;gap:6px"><div class="row"><h1 class="grow" style="margin:0;font-size:26px;font-weight:800">{name ? 'أهلًا أستاذ ' + name : 'أهلًا بك'}</h1><button class="iconbtn press" aria-label="الإعدادات" onClick={() => go('settings')}><Icon d={P.more} sw={3} /></button></div><div class="sub">{dateLabel()}</div>
-      <button class="field press" onClick={() => go('search')} style="margin-top:6px;text-align:start"><Icon d={P.search} size={22} sw={2.2} /><span style="font-size:16px;font-weight:700">ابحث عن طالب باسمه</span></button></div>
+    <Top big title={name ? 'أهلًا أستاذ ' + name : 'أهلًا بك'} sub={dateLabel()} right={<button class="iconbtn press" aria-label="الإعدادات" onClick={() => go('settings')}><Icon d={P.more} sw={3} /></button>}>
+      <button class="hero-search press" onClick={() => go('search')}><Icon d={P.search} size={22} sw={2.2} /><span>ابحث عن طالب باسمه</span></button>
+      <div class="hstats"><div><b>{classes.length}</b><span>شعب</span></div><div><b>{total}</b><span>طلاب</span></div><div><b>{todayN}</b><span>حصص اليوم</span></div></div>
+    </Top>
     <div class="body">
-      {classes.length === 0 ? <div class="card"><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
-        : <div style="display:flex;flex-direction:column;gap:10px"><h2 class="h2">ابدأ حصة</h2>
-          {classes.map((c) => <button key={c.id} class="card press" onClick={() => go('session', { classId: c.id })} style="flex-direction:row;align-items:center;text-align:start;min-height:76px"><div class="grow"><div style="font-size:22px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div><span class="btn acc sm" style="pointer-events:none"><Icon d={P.play} size={18} /> ابدأ</span></button>)}</div>}
-      <section style="display:flex;flex-direction:column;gap:10px"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
+      {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
+        : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
+          <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null && <span class="clast">حضور آخر حصة {c.last}%</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
+      <section class="sec"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
         {needs.length === 0 ? <div class="card"><span class="muted" style="margin:0">لا توجد مؤشرات بعد. تظهر هنا أسماء من تتكرر غيباتهم أو تقييماتهم السلبية حين تسجّل حصصًا.</span></div>
-          : needs.map((n) => <button key={n.st.id} class="card press" onClick={() => go('student', { id: n.st.id })} style="flex-direction:row;align-items:center;text-align:start"><Avatar name={n.st.name} id={n.st.id} /><div class="grow"><div style="font-size:17px;font-weight:800">{short(n.st.name)}</div><div class="muted">{n.cls} · {n.why.join('، ')}</div></div></button>)}</section>
+          : needs.map((n) => <button key={n.st.id} class="card row-card press" onClick={() => go('student', { id: n.st.id })}><Avatar name={n.st.name} id={n.st.id} size={52} /><div class="grow"><div class="rn">{short(n.st.name)}</div><div class="muted">{n.cls}</div><div class="why">{n.why.map((w) => <span key={w} class="chip k-su">{w}</span>)}</div></div></button>)}</section>
     </div></>;
 }
 
 /* ---------------- Classes + import ---------------- */
 function Classes({ go, notify }) {
-  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
+  const classes = useLive(async () => { const cs = await db.classes.toArray(); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
   const [preview, setPreview] = useState(null); const [del, setDel] = useState(null); const [adding, setAdding] = useState(null); const [nm, setNm] = useState('');
   const fileRef = useRef();
   async function onFile(e) {
@@ -136,14 +149,14 @@ function Classes({ go, notify }) {
   }
   async function addStudent(c) { const n = nm.trim(); if (n.length < 2) return; await db.students.add({ classId: c.id, name: n }); setNm(''); setAdding(null); notify('أُضيف ' + n); }
   return <>
-    <Top title="الصفوف" sub="قوائمك أنت، وتبقى على هاتفك" />
-    <div class="body">
+    <Top title="الصفوف" sub="قوائمك أنت، وتبقى على هاتفك">
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" onChange={onFile} hidden />
-      <button class="btn press" onClick={() => fileRef.current.click()}><Icon d={P.down} size={22} sw={2.2} /><span>استيراد قائمة من Excel</span></button>
-      <button class="btn alt sm press" onClick={() => download(templateBlob(), 'نموذج-قائمة-طلاب.xlsx')}>تنزيل نموذج Excel جاهز</button>
-      {classes.map((c) => <div key={c.id} class="card">
-        <div class="row"><div class="grow"><div style="font-size:24px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div>
-          <button class="btn acc sm press" onClick={() => go('session', { classId: c.id })}><Icon d={P.play} size={18} /> حصة</button></div>
+      <div class="hero-act"><button class="btn acc press" onClick={() => fileRef.current.click()}><Icon d={P.down} size={22} sw={2.2} /><span>استيراد Excel</span></button><button class="btn ghost press" onClick={() => download(templateBlob(), 'نموذج-قائمة-طلاب.xlsx')}>نموذج Excel</button></div></Top>
+    <div class="body">
+      {classes.map((c) => <div key={c.id} class="card cls" style={'--cc:' + colOf(c.id)}>
+        <div class="row"><span class="badge" aria-hidden="true"><Icon d={P.users} size={28} /></span><div class="grow"><div style="font-size:24px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div>
+          {c.last != null && <Ring pct={c.last} color="var(--cc)" label="حضور آخر حصة" />}</div>
+        <button class="btn acc sm press" onClick={() => go('session', { classId: c.id })}><Icon d={P.play} size={18} /> ابدأ حصة</button>
         {adding === c.id ? <div class="row"><label class="field grow" style="min-height:52px"><input aria-label="اسم الطالب" placeholder="اسم الطالب" value={nm} onInput={(e) => setNm(e.target.value)} /></label><button class="btn sm press" onClick={() => addStudent(c)}>إضافة</button></div>
           : <div class="row"><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + c.name} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
       </div>)}
@@ -165,7 +178,7 @@ function Session({ classId, go, notify, settings }) {
   if (!classId) return <>
     <Top title="الحصة" sub="اختر الشعبة" /><div class="body">
       {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>
-        : classes.map((c) => <button key={c.id} class="card press" onClick={() => go('session', { classId: c.id })} style="flex-direction:row;align-items:center;text-align:start"><div class="grow"><div style="font-size:22px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div></button>)}</div></>;
+        : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
   return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
 }
 function SessionRun({ classId, go, notify, settings }) {
@@ -199,11 +212,11 @@ function SessionRun({ classId, go, notify, settings }) {
   async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
   const selSt = students.find((s) => s.id === cur);
   return <>
-    <Top title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('today')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>} />
+    <Top title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('today')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}>
+      {students.length > 0 && <div role="status" class="hcount"><div class="g"><b>{count(0)}</b><span>حاضر</span></div><div class="r"><b>{count(1)}</b><span>غائب</span></div><div class="a"><b>{count(2)}</b><span>متأخر</span></div></div>}</Top>
     <div class="body">
       {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
-        <div role="status" style="display:flex;gap:8px"><div class="stat k-ma"><b>{count(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{count(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{count(2)}</b><span>متأخر</span></div></div>
-        <div style="text-align:center;font-size:13px;font-weight:700;color:var(--navf);background:var(--selbg);border-radius:12px;padding:6px">السبورة · اضغط على الطالب لتغيير حالته</div>
+        <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>
         <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const np = e.filter((x) => x.t === 'p').length, nn = e.length - np;
           return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => cycle(s)}>
             <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
@@ -248,7 +261,7 @@ function Student({ id, go, notify, back }) {
   if (!d) return <><Top title="" back={() => go('search')} /><div class="body" /></>;
   const { st, cls, att, evs, th, grades, hw, sub, gender } = d; const cl = classify(grades.map((g) => g.p), th); const c = (v) => att.filter((a) => a.status === v).length;
   const np = evs.filter((e) => e.type === 'p').length, nn = evs.length - np;
-  return <><Top title={st.name} sub={'الشعبة ' + (cls ? cls.name : '')} back={() => go(back || 'search')} />
+  return <><Top title={st.name} sub={'الشعبة ' + (cls ? cls.name : '')} back={() => go(back || 'search')} right={<Avatar name={st.name} id={st.id} size={56} />}>{cl && <div class="hlevel"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><b>{cl.mean}%</b></div>}</Top>
     <div class="body">
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{c(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{c(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{c(2)}</b><span>متأخر</span></div></div>
       {cl ? <div class="card"><div class="row"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><span class="grow" /><b style="font-size:22px">{cl.mean}%</b></div>
@@ -277,7 +290,7 @@ function Student({ id, go, notify, back }) {
 /* ---------------- shared class picker ---------------- */
 function useClasses() { return useLive(() => db.classes.toArray(), [], []); }
 function ClassPick({ classes, value, onChange }) {
-  return <div style="display:flex;gap:8px;overflow-x:auto;padding:2px 0">{classes.map((c) => <button key={c.id} class="tag press" aria-pressed={value === c.id} style={value === c.id ? 'background:var(--hero);color:#fff;border-color:var(--hero)' : ''} onClick={() => onChange(c.id)}>{c.name}</button>)}</div>;
+  return <div class="cpick">{classes.map((c) => <button key={c.id} class="press" aria-pressed={value === c.id} onClick={() => onChange(c.id)}>{c.name}</button>)}</div>;
 }
 function NoClass({ go }) { return <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>; }
 
@@ -292,13 +305,10 @@ function Homework({ go, notify }) {
   }, [cur], []);
   async function add() { const v = t.trim(); if (!v) return; await db.assignments.add({ classId: cur, title: v, date: todayISO() }); setT(''); setAdding(false); notify('أُضيف الواجب'); }
   if (open) return <HomeworkDetail a={open} back={() => setOpen(null)} notify={notify} go={go} />;
-  return <><Top title="الواجبات" sub="من سلّم ومن لم يسلّم" />
+  return <><Top title="الواجبات" sub="من سلّم ومن لم يسلّم">{classes.length > 0 && <><ClassPick classes={classes} value={cur} onChange={setCid} /><button class="btn acc press" onClick={() => setAdding(true)}><span style="font-size:24px;line-height:1">+</span><span>واجب جديد</span></button></>}</Top>
     <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
-      <ClassPick classes={classes} value={cur} onChange={setCid} />
-      <button class="btn press" onClick={() => setAdding(true)}><span style="font-size:24px;line-height:1">+</span><span>واجب جديد</span></button>
-      {list.length === 0 && <p class="muted">لا واجبات لهذه الشعبة بعد.</p>}
-      {list.map((x) => <button key={x.id} class="card press" onClick={() => setOpen(x)} style="text-align:start"><div class="row"><div class="grow"><div style="font-size:18px;font-weight:800">{x.title}</div><div class="muted">{x.date}</div></div><b style="font-size:20px">{x.done}/{x.n}</b></div>
-        <div style="height:10px;border-radius:6px;background:var(--ln);overflow:hidden"><div style={'height:100%;background:var(--pr);width:' + (x.n ? Math.round((x.done / x.n) * 100) : 0) + '%'} /></div></button>)}</>}
+      {list.length === 0 && <div class="card"><p class="muted" style="margin:0">لا واجبات لهذه الشعبة بعد.</p></div>}
+      {list.map((x) => { const pc = x.n ? Math.round((x.done / x.n) * 100) : 0; return <button key={x.id} class="card row-card press" style={'--cc:' + colOf(cur)} onClick={() => setOpen(x)}><div class="grow"><div class="rn" style="font-size:18px">{x.title}</div><div class="muted">{x.date} · سلّم {x.done} من {x.n}</div></div><Ring pct={pc} color={pc >= 75 ? 'var(--c-ma)' : pc >= 40 ? 'var(--c-su)' : 'var(--c-re)'} label="نسبة التسليم" /></button>; })}</>}
     </div>
     {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">واجب جديد</h2><label class="field"><input autofocus aria-label="عنوان الواجب" placeholder="مثال: حل تمارين الدرس الثاني" value={t} onInput={(e) => setT(e.target.value)} /></label><button class="btn press" onClick={add}>إضافة</button></Sheet>}</>;
 }
@@ -327,17 +337,19 @@ function Levels({ go, notify, settings }) {
   async function addAssessment() { const v = t.trim(), m = parseFloat(mx); if (!v || !(m > 0)) { notify('اكتب العنوان والدرجة الكبرى'); return; } const id = await db.assessments.add({ classId: cur, title: v, max: m, date: todayISO() }); setT(''); setAdding(false); setEnter({ id, title: v, max: m }); }
   const k = (key) => (data ? data.rows.filter((r) => r.c && r.c.k === key).length : 0);
   const shown = data ? data.rows.filter((r) => filter === 'all' || (r.c && r.c.k === filter) || (filter === 'none' && !r.c)) : [];
-  return <><Top title="المستويات" sub="التقويمات والتصنيف" right={<button class="iconbtn press" aria-label="ضبط حدود التصنيف" onClick={() => setFilter(filter === 'th' ? 'all' : 'th')}><Icon d="M4 6h16M4 12h16M4 18h16" /></button>} />
-    <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
+  const ranked = ['en', 'ma', 'su', 're'].reduce((a, x) => a + k(x), 0);
+  return <><Top title="المستويات" sub="التقويمات والتصنيف" right={<button class="iconbtn press" aria-label="ضبط حدود التصنيف" onClick={() => setFilter(filter === 'th' ? 'all' : 'th')}><Icon d="M4 6h16M4 12h16M4 18h16" /></button>}>{classes.length > 0 && <>
       <ClassPick classes={classes} value={cur} onChange={setCid} />
+      {ranked > 0 && <div class="dist" role="img" aria-label="توزيع المستويات">{['en', 'ma', 'su', 're'].map((x) => k(x) > 0 && <i key={x} class={'d-' + x} style={'flex:' + k(x)} />)}</div>}
+      <div class="lv4">{['en', 'ma', 'su', 're'].map((x) => <button key={x} class={'lv press d-' + x} aria-pressed={filter === x} onClick={() => setFilter(filter === x ? 'all' : x)}><b>{k(x)}</b><span>{KIND[x][0]}</span></button>)}</div></>}</Top>
+    <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
       {filter === 'th' && <ThresholdCard th={th} />}
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">{['en', 'ma', 'su', 're'].map((x) => <button key={x} class={'stat press ' + KIND[x][1]} aria-pressed={filter === x} onClick={() => setFilter(filter === x ? 'all' : x)} style={'border:2px solid ' + (filter === x ? 'currentColor' : 'transparent')}><b>{k(x)}</b><span style="font-size:11px">{KIND[x][0]}</span></button>)}</div>
       <button class="btn alt sm press" onClick={async () => { await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
       <div class="row"><h2 class="h2 grow">التقويمات</h2><button class="btn acc sm press" onClick={() => setAdding(true)}>+ تقويم</button></div>
       {data && data.ass.length === 0 && <p class="muted">أضف أول تقويم (اختبار قصير أو نشاط) ثم أدخل الدرجات. يظهر التصنيف بعد تسجيل درجة واحدة على الأقل.</p>}
       {data && <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">{data.ass.map((x) => <button key={x.id} class="card press" onClick={() => setEnter(x)} style="min-width:150px;text-align:start;gap:2px"><b>{x.title}</b><span class="muted" style="font-size:13px">من {x.max} · {x.date}</span></button>)}</div>}
       {data && <><h2 class="h2">الطلاب{filter !== 'all' && filter !== 'th' ? ' · ' + (KIND[filter] ? KIND[filter][0] : 'بلا درجات') : ''}</h2>
-        {shown.map(({ s, c }) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id, back: 'levels' })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={44} /><div class="grow"><div style="font-size:17px;font-weight:800">{short(s.name)}</div>{c && <div class="muted">{c.mean}% · {TREND[c.tr]}</div>}</div>
+        {shown.map(({ s, c }) => <button key={s.id} class={'card row-card press' + (c ? ' lvl-' + c.k : '')} onClick={() => go('student', { id: s.id, back: 'levels' })}><Avatar name={s.name} id={s.id} size={48} /><div class="grow"><div class="rn">{short(s.name)}</div>{c && <div class="muted">{c.mean}% · {TREND[c.tr]}</div>}</div>
           {c ? <span class={'chip ' + KIND[c.k][1]}>{KIND[c.k][0]}</span> : <span class="muted" style="font-size:13px">بلا درجات</span>}</button>)}</>}</>}
     </div>
     {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">تقويم جديد</h2><label class="field"><input autofocus aria-label="عنوان التقويم" placeholder="مثال: اختبار قصير 1" value={t} onInput={(e) => setT(e.target.value)} /></label>
@@ -411,6 +423,6 @@ export function App() {
     {r.n === 'levels' && <Levels go={go} notify={notify} settings={settings} />}
     {r.n === 'settings' && <Settings notify={notify} settings={settings} applyTheme={applyTheme} go={go} />}
     {toast && <div role="status" aria-live="polite" style="position:fixed;inset-inline:20px;top:calc(12px + env(safe-area-inset-top));max-width:520px;margin:0 auto;background:var(--tb);color:var(--tf);border-radius:14px;padding:12px 16px;font-weight:700;text-align:center;z-index:20">{toast}</div>}
-    <nav class="nav" aria-label="التنقل الرئيسي">{tabs.map(([k, l, d]) => <button key={k} class="press" aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}><Icon d={d} /><span>{l}</span></button>)}</nav>
+    <nav class="nav" aria-label="التنقل الرئيسي">{tabs.map(([k, l, d]) => <button key={k} class={'press' + (k === 'session' ? ' mid' : '')} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}><Icon d={d} /><span>{l}</span></button>)}</nav>
   </>;
 }
