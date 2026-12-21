@@ -710,7 +710,7 @@ function HomeworkDetail({ a, back, notify }) {
 
 /* ---------------- Levels / grades ---------------- */
 function Levels({ go, notify, settings }) {
-  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const gfile = useRef();
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const [more, setMore] = useState(false); const [sortLv, setSortLv] = useState(false); const gfile = useRef();
   const th = settings.th || DEF_TH; const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
   const data = useLive(async () => {
     if (!cur) return null; const students = await db.students.where('classId').equals(cur).sortBy('id'); const ass = (await db.assessments.where('classId').equals(cur).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
@@ -722,22 +722,35 @@ function Levels({ go, notify, settings }) {
   const k = (key) => (data ? data.rows.filter((r) => r.c && r.c.k === key).length : 0);
   const shown = data ? data.rows.filter((r) => filter === 'all' || (r.c && r.c.k === filter) || (filter === 'none' && !r.c)) : [];
   const ranked = ['en', 'ma', 'su', 're'].reduce((a, x) => a + k(x), 0);
+  const list = sortLv ? [...shown].sort((a, b) => (b.c ? b.c.mean : -1) - (a.c ? a.c.mean : -1)) : shown;
+  async function saveCell(st, a, el) {
+    const old = data.by[st.id + '|' + a.id]; const raw = el.value.trim(); const ex = await db.scores.where('[assessmentId+studentId]').equals([a.id, st.id]).first();
+    if (raw === '') { if (ex) await db.scores.delete(ex.id); return; }
+    const v = parseFloat(raw); if (!(v >= 0 && v <= a.max)) { notify('الدرجة يجب أن تكون بين 0 و ' + a.max); el.value = old != null ? old : ''; return; }
+    if (old === v) return; if (ex) await db.scores.update(ex.id, { score: v }); else await db.scores.add({ assessmentId: a.id, studentId: st.id, score: v });
+  }
+  const copyNames = async () => { try { await navigator.clipboard.writeText(list.map((r) => r.s.name).join('\n')); notify('نُسخت ' + list.length + ' أسماء'); } catch (e) { notify('تعذّر النسخ'); } };
   return <><Top title="المستويات" sub="التقويمات والتصنيف" right={<button class="iconbtn press" aria-label="ضبط حدود التصنيف" onClick={() => setFilter(filter === 'th' ? 'all' : 'th')}><Icon d="M4 6h16M4 12h16M4 18h16" /></button>}>{classes.length > 0 && <>
       <ClassPick classes={classes} value={cur} onChange={setCid} />
       {ranked > 0 && <div class="dist" role="img" aria-label="توزيع المستويات">{['en', 'ma', 'su', 're'].map((x) => k(x) > 0 && <i key={x} class={'d-' + x} style={'flex:' + k(x)} />)}</div>}
       <div class="lv4">{['en', 'ma', 'su', 're'].map((x) => <button key={x} class={'lv press d-' + x} aria-pressed={filter === x} onClick={() => setFilter(filter === x ? 'all' : x)}><b>{k(x)}</b><span>{KIND[x][0]}</span></button>)}</div></>}</Top>
     <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
       {filter === 'th' && <ThresholdCard th={th} />}
-      <button class="btn alt sm press" onClick={async () => { await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
       <input ref={gfile} type="file" accept=".xlsx,.xls,.csv" hidden onChange={async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = parseGrades(await f.arrayBuffer()); if (!r) { notify('لم أجد عمود الأسماء وأعمدة الدرجات في الملف'); return; } setGi(r); } catch (err) { notify('تعذّرت قراءة الملف'); } }} />
-      <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => gfile.current.click()}><Icon d={P.down} size={20} /><span>استيراد درجات من Excel</span></button><button class="btn alt sm press" onClick={() => { download(gradesTemplate((data ? data.students : []).map((x) => x.name)), 'نموذج الدرجات.xlsx'); notify('نُزّل النموذج'); }}>نموذج</button></div>
-      <div class="row"><h2 class="h2 grow">التقويمات</h2><button class="btn acc sm press" onClick={() => setAdding(true)}>+ تقويم</button></div>
+      <div class="row"><h2 class="h2 grow">الدرجات</h2><button class="iconbtn press" aria-label="المزيد: تصدير واستيراد" onClick={() => setMore(true)}><Icon d="M5 12h.01M12 12h.01M19 12h.01" sw={3.5} /></button><button class="btn acc sm press" onClick={() => setAdding(true)}>+ تقويم</button></div>
       {data && data.ass.length === 0 && <p class="muted">أضف أول تقويم (اختبار قصير أو نشاط) ثم أدخل الدرجات. يظهر التصنيف بعد تسجيل درجة واحدة على الأقل.</p>}
-      {data && <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">{data.ass.map((x) => <button key={x.id} class="card press" onClick={() => setEnter(x)} style="min-width:150px;text-align:start;gap:2px"><b>{x.title}</b><span class="muted" style="font-size:13px">من {x.max} · {x.date}</span></button>)}</div>}
-      {data && <><h2 class="h2">الطلاب{filter !== 'all' && filter !== 'th' ? ' · ' + (KIND[filter] ? KIND[filter][0] : 'بلا درجات') : ''}</h2>
-        {shown.map(({ s, c }) => <button key={s.id} class={'card row-card press' + (c ? ' lvl-' + c.k : '')} onClick={() => go('student', { id: s.id, back: 'levels' })}><Avatar name={s.name} id={s.id} size={48} /><div class="grow"><div class="rn">{short(s.name)}</div>{c && <div class="muted">{c.mean}% · {TREND[c.tr]}</div>}</div>
-          {c ? <span class={'chip ' + KIND[c.k][1]}>{KIND[c.k][0]}</span> : <span class="muted" style="font-size:13px">بلا درجات</span>}</button>)}</>}</>}
+      {data && <><div class="row"><h2 class="h2 grow">الطلاب{filter !== 'all' && filter !== 'th' ? ' · ' + (KIND[filter] ? KIND[filter][0] : 'بلا درجات') : ''}</h2>
+        {KIND[filter] && list.length > 0 && <button class="btn alt sm press" onClick={copyNames}>نسخ الأسماء</button>}<button class="btn alt sm press" aria-pressed={sortLv} style={sortLv ? 'background:var(--selbg)' : ''} onClick={() => setSortLv(!sortLv)}>ترتيب بالدرجة</button></div>
+        <div class="gtw"><table class="gt"><thead><tr><th class="gn">الطالب</th>{data.ass.map((x) => <th key={x.id}><button class="gh press" onClick={() => setEnter(x)} aria-label={'تعديل ' + x.title}><span>{x.title}</span><small>من {x.max}</small></button></th>)}<th class="gl">المستوى</th></tr></thead>
+          <tbody>{list.map(({ s, c }) => <tr key={s.id}><td class="gn"><button class="gname press" onClick={() => go('student', { id: s.id, back: 'levels' })}><i class={'dot' + (c ? ' d-' + c.k : '')} />{short(s.name)}</button></td>
+            {data.ass.map((x) => { const v = data.by[s.id + '|' + x.id]; return <td key={x.id + '-' + v}><input class="gc" type="number" inputmode="decimal" min="0" max={x.max} aria-label={'درجة ' + s.name + ' في ' + x.title} defaultValue={v != null ? v : ''} onBlur={(e) => saveCell(s, x, e.target)} /></td>; })}
+            <td class="gl">{c ? <span class={'chip ' + KIND[c.k][1]}>{c.mean}%{c.tr === 'up' ? <b class="tru" aria-label="في تحسّن"> ↑</b> : c.tr === 'down' ? <b class="trd" aria-label="في تراجع"> ↓</b> : null}</span> : <span class="muted">—</span>}</td></tr>)}</tbody></table></div>
+        {data.ass.length > 0 && <p class="muted" style="font-size:13px;margin:0">اكتب الدرجة في الخانة مباشرة، وتُحفظ تلقائيًا. اضغط عنوان العمود لإدخال الدرجات لكل الشعبة أو حذف التقويم.</p>}</>}</>}
     </div>
+    {more && <Sheet onClose={() => setMore(false)}><h2 class="h2">تصدير واستيراد</h2>
+      <button class="btn alt press" onClick={async () => { setMore(false); await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
+      <button class="btn alt press" onClick={() => { setMore(false); gfile.current.click(); }}><Icon d={P.down} size={20} /><span>استيراد درجات من Excel</span></button>
+      <button class="btn alt press" onClick={() => { setMore(false); download(gradesTemplate((data ? data.students : []).map((x) => x.name)), 'نموذج الدرجات.xlsx'); notify('نُزّل النموذج'); }}>تنزيل نموذج الاستيراد</button></Sheet>}
     {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">تقويم جديد</h2><label class="field"><input autofocus aria-label="عنوان التقويم" placeholder="مثال: اختبار قصير 1" value={t} onInput={(e) => setT(e.target.value)} /></label>
       <label class="field"><span style="white-space:nowrap">الدرجة الكبرى</span><input type="number" inputmode="decimal" aria-label="الدرجة الكبرى" value={mx} onInput={(e) => setMx(e.target.value)} /></label><button class="btn press" onClick={addAssessment}>التالي: إدخال الدرجات</button></Sheet>}
     {gi && data && <GradesImport parsed={gi} students={data.students} cur={cur} close={() => setGi(null)} notify={notify} />}
