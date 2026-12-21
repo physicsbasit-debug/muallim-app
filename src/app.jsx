@@ -439,6 +439,13 @@ function Pick({ classId, students, status, rec }) {
   </section>;
 }
 
+/* ---------------- Board display: names and roles only, large, for the class to read (no levels or marks) ---------------- */
+function Board({ onClose, title, groups }) {
+  useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
+  const many = groups.length > 4;
+  return <div class="board" role="dialog" aria-label={'عرض على السبورة: ' + title}><button class="bx press" onClick={onClose} aria-label="إغلاق">✕</button><h2 class="bt">{title}</h2>
+    <div class={'bg' + (many ? ' many' : '')}>{groups.map((m, i) => <div key={i} class="bc"><div class="bh">المجموعة {i + 1}</div>{m.map((x, j) => <div key={j} class="bn"><span>{x.name}</span>{x.role && x.role !== 'عضو' && <small>{x.role}</small>}</div>)}</div>)}</div></div>;
+}
 /* ---------------- Balanced groups ---------------- */
 const ROLES = ['قائد المجموعة', 'المقرِّر', 'المتحدّث', 'مراقب الوقت', 'مسؤول الأدوات'];
 function perms(a) { if (a.length <= 1) return [a]; const out = []; a.forEach((x, i) => perms(a.slice(0, i).concat(a.slice(i + 1))).forEach((p) => out.push([x].concat(p)))); return out; }
@@ -453,7 +460,7 @@ function giveRoles(members, last) { // members sorted strongest first; returns r
 }
 function Groups({ classId, students, status, th, notify, rec }) {
   const day = 'groups_' + classId + '_' + todayISO(); const lastKey = 'lastRoles_' + classId;
-  const [size, setSize] = useState(4); const [gs, setGs] = useState(null); const [sel, setSel] = useState(null);
+  const [size, setSize] = useState(4); const [gs, setGs] = useState(null); const [sel, setSel] = useState(null); const [board, setBoard] = useState(false);
   const lv = useLive(async () => { const ass = await db.assessments.where('classId').equals(classId).toArray(); const sc = ass.length ? await db.scores.where('assessmentId').anyOf(ass.map((x) => x.id)).toArray() : []; const mx = {}; ass.forEach((x) => { mx[x.id] = x.max; }); const by = {}; sc.forEach((x) => { (by[x.studentId] = by[x.studentId] || []).push((x.score / mx[x.assessmentId]) * 100); }); return by; }, [classId], {});
   useEffect(() => { getSetting(day, null).then((v) => { if (v) { setGs(v.groups); setSize(v.size || 4); } }); }, [classId]);
   const info = (id) => { const p = lv[id]; const c = p && p.length ? classify(p, th) : null; return c ? { m: c.mean, k: c.k } : { m: null, k: null }; };
@@ -500,7 +507,9 @@ function Groups({ classId, students, status, th, notify, rec }) {
                 <button class="press" style={e.ok === 2 ? 'background:var(--re-b);color:var(--re-f);border-color:var(--re-f)' : ''} aria-pressed={e.ok === 2} onClick={() => rate(gi, mi, 2)}>{e.ok === 2 ? '✓ ' : ''}لم يقم بدوره</button></div>}</div>; })}
         </div>; })}
       <button class="btn alt press" onClick={approve}>اعتماد الأدوار لهذه الحصة</button>
+      <button class="btn alt press" onClick={() => setBoard(true)}>عرض المجموعات على السبورة</button>
     </>}
+    {board && gs && <Board onClose={() => setBoard(false)} title="المجموعات" groups={gs.map((m) => m.filter((e) => present(e.id) && byId[e.id]).map((e) => ({ name: short(byId[e.id].name), role: e.role })))} />}
     <div class="muted" style="margin:0;font-size:13px">توزيع متعرّج حسب مستوى كل طالب فتتقارب متوسطات المجموعات. القائد من أقوى أعضاء المجموعة، والأدوار تتبدّل عن آخر تشكيل معتمد.</div>
   </section>;
 }

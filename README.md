@@ -9,5 +9,4 @@ npm ci
 npm run dev
 
 ## النشر
-عند الدفع إلى فرع main يبني GitHub Actions المشروع وينشره على GitHub Pages.
-(Settings ← Pages ← Source: GitHub Actions)
+يُبنى المشروع محليًا (`npx vite build --base=./`) ثم تُنسخ النتيجة إلى مجلد `docs`، ويخدمه GitHub Pages من فرع main (Settings ← Pages ← Source: Deploy from a branch ← main /docs).
