@@ -529,7 +529,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
   const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
   const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG; const phases = settings.phases || DEF_PHASES;
   const [period, setPeriod] = useState(period0 || 1); const date = todayISO(); const [tool, setTool] = useState('att'); const [ph, setPh] = useState(false);
-  const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
+  const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [dirty, setDirty] = useState(0); const touch = () => { setSaved(false); setDirty((d) => d + 1); }; const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
   const [meta, setMeta] = useState({ done: 0, topic: '', note: '' }); const [qs, setQs] = useState([{ q: '', r: {} }]); const [qi, setQi] = useState(0);
   useEffect(() => { let off = false; (async () => {
     const s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); const st = {}, ev = {}; let m = { done: 0, topic: '', note: '' }; let q = [{ q: '', r: {} }];
@@ -538,23 +538,24 @@ function SessionRun({ classId, period0, go, notify, settings }) {
     if (off) return; setStatus(st); setEvs(ev); setMeta(m); setQs(q); setQi(0); setUndo(null); setSaved(!!s); })(); return () => { off = true; }; }, [classId, period]);
   const cur = sel != null && students.find((s) => s.id === sel) ? sel : (students[0] && students[0].id);
   const snap = (msg) => setUndo({ status, evs, msg });
-  const cycle = (s) => { snap('تغيّرت حالة ' + short(s.name)); setStatus({ ...status, [s.id]: ((status[s.id] || 0) + 1) % 3 }); setSel(s.id); setSaved(false); };
+  const cycle = (s) => { snap('تغيّرت حالة ' + short(s.name)); setStatus({ ...status, [s.id]: ((status[s.id] || 0) + 1) % 3 }); setSel(s.id); touch(); };
   const toggle = (t, label) => {
     const st = students.find((s) => s.id === cur); if (!st) return; snap('تحدّث تقييم ' + short(st.name));
     const list = (evs[cur] || []).slice(); const i = list.findIndex((e) => e.t === t && e.label === label); if (i >= 0) list.splice(i, 1); else list.push({ t, label });
-    setEvs({ ...evs, [cur]: list }); setSaved(false);
+    setEvs({ ...evs, [cur]: list }); touch();
   };
   const [taps, setTaps] = useState([]);
   const evTap = (id) => { const list = (evs[id] || []).slice(); list.push({ t: actL.t, label: actL.label }); setEvs({ ...evs, [id]: list }); setTaps([...taps, { id, t: actL.t, label: actL.label }]); setSel(id); silent.current = true; setAuto((a) => a + 1); try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
   const evUndo = () => { const l = taps[taps.length - 1]; if (!l) return; const list = (evs[l.id] || []).slice(); const i = list.map((e) => e.t + '|' + e.label).lastIndexOf(l.t + '|' + l.label); if (i >= 0) list.splice(i, 1); setEvs({ ...evs, [l.id]: list }); setTaps(taps.slice(0, -1)); silent.current = true; setAuto((a) => a + 1); };
-  const good = (id) => { const list = (evs[id] || []).slice(); if (!list.some((e) => e.t === 'p' && e.label === pos[0])) list.push({ t: 'p', label: pos[0] }); setEvs({ ...evs, [id]: list }); setSaved(false); };
+  const good = (id) => { const list = (evs[id] || []).slice(); if (!list.some((e) => e.t === 'p' && e.label === pos[0])) list.push({ t: 'p', label: pos[0] }); setEvs({ ...evs, [id]: list }); touch(); };
   const has = (t, label) => (evs[cur] || []).some((e) => e.t === t && e.label === label);
   const count = (v) => students.filter((s) => (status[s.id] || 0) === v).length;
-  const upMeta = (o) => { setMeta({ ...meta, ...o }); setSaved(false); };
-  const setQsS = (v) => { setQs(v); setSaved(false); };
+  const upMeta = (o) => { setMeta({ ...meta, ...o }); touch(); };
+  const setQsS = (v) => { setQs(v); touch(); };
   const [auto, setAuto] = useState(0); const [delL, setDelL] = useState(false); const [mode, setMode] = useState('att'); const [actT, setActT] = useState('p'); const [selP, setSelP] = useState(null); const [selN, setSelN] = useState(null); const [pk, setPk] = useState(null); const silent = useRef(false);
   const actL = actT === 'p' ? { t: 'p', label: selP && pos.includes(selP) ? selP : pos[0] } : { t: 'n', label: selN && neg.includes(selN) ? selN : neg[0] };
   const rec = (id, t, label, src, replace) => { setEvs((prev) => { const list = (prev[id] || []).filter((e) => !(replace && e.src === src)); if (t) list.push({ t, label, src }); return { ...prev, [id]: list }; }); setAuto((a) => a + 1); };
+  useEffect(() => { if (!dirty) return; const t = setTimeout(() => save('silent'), 500); return () => clearTimeout(t); }, [dirty]);
   useEffect(() => { if (auto) { const q = silent.current; silent.current = false; save(q ? 'silent' : true); } }, [auto]);
   async function save(quiet) {
     await db.transaction('rw', db.sessions, db.attendance, db.evals, db.quick, async () => {
@@ -563,7 +564,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       await db.attendance.bulkAdd(students.map((st) => ({ sessionId: id, studentId: st.id, status: status[st.id] || 0 })));
       const rows = []; Object.keys(evs).forEach((sid) => evs[sid].forEach((e) => rows.push({ studentId: +sid, sessionId: id, date, type: e.t, label: e.label }))); if (rows.length) await db.evals.bulkAdd(rows);
       const qr = qs.filter((x) => x.q.trim() || Object.keys(x.r).length).map((x) => ({ sessionId: id, classId, date, q: x.q.trim(), r: x.r })); if (qr.length) await db.quick.bulkAdd(qr);
-    }); setSaved(true); setUndo(null); if (quiet !== 'silent') notify(quiet === true ? 'حُفظ في سجل الطالب' : 'تم حفظ الحصة');
+    }); setSaved(true); if (quiet !== 'silent') setUndo(null); if (quiet !== 'silent') notify(quiet === true ? 'حُفظ في سجل الطالب' : 'تم حفظ الحصة');
   }
   async function delLabel(t, l) { await setSetting(t === 'p' ? 'posLabels' : 'negLabels', (t === 'p' ? pos : neg).filter((x) => x !== l)); }
   async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
@@ -608,8 +609,8 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       </>}
     </div>
     <div style="padding:4px 20px 10px;display:flex;flex-direction:column;gap:8px">
-      {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); }}>تراجع</button></div>}
-      <button class="btn sm press" onClick={() => save()} disabled={students.length === 0}><Icon d={P.check} size={20} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
+      {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); touch(); }}>تراجع</button></div>}
+      {students.length > 0 && <div class="muted" role="status" style="margin:0;text-align:center;font-size:13px">{saved ? '✓ تُحفظ التغييرات تلقائيًا' : 'جارٍ الحفظ…'}</div>}</div>
     {delL && <Sheet onClose={() => setDelL(false)}><h2 class="h2">حذف تقييم من القائمة</h2><div class="muted" style="margin:0">اضغط على التقييم لحذفه. ما سُجّل سابقًا للطلاب يبقى في سجلاتهم.</div>
       {[['p', pos, 'إيجابي'], ['n', neg, 'سلبي']].map(([t, arr, h]) => <div key={t}><div style={'font-size:13px;font-weight:800;margin:6px 0;color:var(--' + (t === 'p' ? 'ma' : 're') + '-f)'}>{h}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{arr.length === 0 && <span class="muted" style="margin:0">لا توجد تقييمات</span>}{arr.map((l) => <button key={l} class={'tag press ' + t} aria-label={'حذف ' + l} onClick={() => delLabel(t, l)}><b aria-hidden="true" style="font-size:18px">×</b>{l}</button>)}</div></div>)}
       <button class="btn press" onClick={() => setDelL(false)}>تم</button></Sheet>}
