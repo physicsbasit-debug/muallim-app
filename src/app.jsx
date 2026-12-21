@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
-import { parseWorkbook, templateBlob, xlsxBlob } from './excel.js';
+import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
 import { Welcome, About } from './welcome.jsx';
 
 const P = {
@@ -523,7 +523,7 @@ function HomeworkDetail({ a, back, notify }) {
 
 /* ---------------- Levels / grades ---------------- */
 function Levels({ go, notify, settings }) {
-  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all');
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const gfile = useRef();
   const th = settings.th || DEF_TH; const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
   const data = useLive(async () => {
     if (!cur) return null; const students = await db.students.where('classId').equals(cur).sortBy('id'); const ass = (await db.assessments.where('classId').equals(cur).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
@@ -542,6 +542,8 @@ function Levels({ go, notify, settings }) {
     <div class="body">{classes.length === 0 ? <NoClass go={go} /> : <>
       {filter === 'th' && <ThresholdCard th={th} />}
       <button class="btn alt sm press" onClick={async () => { await exportClassExcel(cur, th); notify('نُزّل ملف Excel'); }}><Icon d={P.down} size={20} /><span>تصدير الشعبة إلى Excel</span></button>
+      <input ref={gfile} type="file" accept=".xlsx,.xls,.csv" hidden onChange={async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = parseGrades(await f.arrayBuffer()); if (!r) { notify('لم أجد عمود الأسماء وأعمدة الدرجات في الملف'); return; } setGi(r); } catch (err) { notify('تعذّرت قراءة الملف'); } }} />
+      <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => gfile.current.click()}><Icon d={P.down} size={20} /><span>استيراد درجات من Excel</span></button><button class="btn alt sm press" onClick={() => { download(gradesTemplate((data ? data.students : []).map((x) => x.name)), 'نموذج الدرجات.xlsx'); notify('نُزّل النموذج'); }}>نموذج</button></div>
       <div class="row"><h2 class="h2 grow">التقويمات</h2><button class="btn acc sm press" onClick={() => setAdding(true)}>+ تقويم</button></div>
       {data && data.ass.length === 0 && <p class="muted">أضف أول تقويم (اختبار قصير أو نشاط) ثم أدخل الدرجات. يظهر التصنيف بعد تسجيل درجة واحدة على الأقل.</p>}
       {data && <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">{data.ass.map((x) => <button key={x.id} class="card press" onClick={() => setEnter(x)} style="min-width:150px;text-align:start;gap:2px"><b>{x.title}</b><span class="muted" style="font-size:13px">من {x.max} · {x.date}</span></button>)}</div>}
@@ -551,8 +553,44 @@ function Levels({ go, notify, settings }) {
     </div>
     {adding && <Sheet onClose={() => setAdding(false)}><h2 class="h2">تقويم جديد</h2><label class="field"><input autofocus aria-label="عنوان التقويم" placeholder="مثال: اختبار قصير 1" value={t} onInput={(e) => setT(e.target.value)} /></label>
       <label class="field"><span style="white-space:nowrap">الدرجة الكبرى</span><input type="number" inputmode="decimal" aria-label="الدرجة الكبرى" value={mx} onInput={(e) => setMx(e.target.value)} /></label><button class="btn press" onClick={addAssessment}>التالي: إدخال الدرجات</button></Sheet>}
+    {gi && data && <GradesImport parsed={gi} students={data.students} cur={cur} close={() => setGi(null)} notify={notify} />}
     {enter && data && <ScoreSheet a={enter} students={data.students} by={data.by} close={() => setEnter(null)} notify={notify} />}</>;
 }
+function matchStudent(name, students) {
+  const n = norm(name); let f = students.find((s) => norm(s.name) === n); if (f) return f;
+  const t = name.split(/\s+/).map(norm).filter(Boolean);
+  const hits = students.filter((s) => { const u = s.name.split(/\s+/).map(norm); const [a, b] = t.length <= u.length ? [t, u] : [u, t]; return a.length >= 2 && a.every((w) => b.indexOf(w) >= 0); });
+  return hits.length === 1 ? hits[0] : null;
+}
+function GradesImport({ parsed, students, cur, close, notify }) {
+  const guess = (c) => c.max || [5, 10, 15, 20, 25, 30, 40, 50, 100].find((x) => x >= c.top) || Math.ceil(c.top);
+  const [cols, setCols] = useState(() => parsed.cols.map((c) => ({ ...c, on: true, t: c.title, m: String(guess(c)) })));
+  const set = (i, o) => setCols(cols.map((c, j) => (j === i ? { ...c, ...o } : c)));
+  const map = parsed.names.map((n) => matchStudent(n, students)); const un = parsed.names.filter((_, i) => !map[i]);
+  const matched = map.filter(Boolean).length;
+  async function go() {
+    const use = cols.filter((c) => c.on); if (!use.length) { notify('اختر تقويمًا واحدًا على الأقل'); return; }
+    for (const c of use) { const m = parseFloat(c.m); if (!c.t.trim() || !(m > 0)) { notify('أكمل عنوان ' + (c.t || 'التقويم') + ' ودرجته الكبرى'); return; } if (c.top > m) { notify('في «' + c.t + '» درجة أعلى من الدرجة الكبرى ' + m); return; } }
+    const old = await db.assessments.where('classId').equals(cur).toArray(); let made = 0, upd = 0;
+    for (const c of use) {
+      const title = c.t.trim(), max = parseFloat(c.m); const ex = old.find((x) => x.title === title); let id;
+      if (ex) { id = ex.id; await db.assessments.update(id, { max }); await db.scores.where('assessmentId').equals(id).delete(); upd++; } else { id = await db.assessments.add({ classId: cur, title, max, date: todayISO() }); made++; }
+      const rows = []; parsed.names.forEach((_, i) => { const st = map[i], v = c.vals[i]; if (st && v != null) rows.push({ assessmentId: id, studentId: st.id, score: v }); });
+      if (rows.length) await db.scores.bulkAdd(rows);
+    }
+    notify('تم استيراد ' + made + ' تقويم' + (upd ? ' وتحديث ' + upd : '')); close();
+  }
+  return <Sheet onClose={close}><h2 class="h2">استيراد درجات من Excel</h2>
+    <div class="muted" style="margin:0">طُوبق {matched} من {parsed.names.length} طالبًا بالاسم{un.length > 0 ? '. لم يُطابق: ' + un.slice(0, 6).join('، ') + (un.length > 6 ? ' وغيرهم' : '') + ' (يُتجاهلون).' : '.'}</div>
+    {cols.map((c, i) => <div key={i} class="card" style="gap:8px;padding:12px">
+      <label class="row" style="gap:8px"><input type="checkbox" checked={c.on} onChange={() => set(i, { on: !c.on })} style="width:22px;height:22px" /><span class="grow" style="font-weight:800">عمود: {c.title}</span></label>
+      {c.on && <><label class="field"><input aria-label="عنوان التقويم" value={c.t} onInput={(e) => set(i, { t: e.target.value })} /></label>
+        <label class="field"><span style="white-space:nowrap">الدرجة الكبرى</span><input type="number" inputmode="decimal" aria-label="الدرجة الكبرى" value={c.m} onInput={(e) => set(i, { m: e.target.value })} /></label></>}
+    </div>)}
+    <div class="muted" style="margin:0;font-size:13px">إن وُجد تقويم بنفس العنوان في الشعبة تُستبدل درجاته بدل أن يتكرر.</div>
+    <button class="btn press" disabled={matched === 0} onClick={go}>استيراد الدرجات</button></Sheet>;
+}
+
 function ThresholdCard({ th }) {
   const set = (key, v) => { const n = { ...th, [key]: Math.max(5, Math.min(100, v)) }; if (n.en <= n.ma) return; if (n.ma <= n.su) return; setSetting('th', n); };
   const Row = ({ k, label }) => <div class="row"><span class="grow" style="font-weight:700">{label}</span><button class="iconbtn press" aria-label="إنقاص" onClick={() => set(k, th[k] - 5)}>−</button><b style="min-width:48px;text-align:center;font-size:18px">{th[k]}%</b><button class="iconbtn press" aria-label="زيادة" onClick={() => set(k, th[k] + 5)}>+</button></div>;

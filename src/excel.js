@@ -42,3 +42,36 @@ export function xlsxBlob(sheetName, aoa, widths) {
   const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, sheetName.replace(/[\\/?*\[\]:]/g, '-').slice(0, 30));
   return new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/octet-stream' });
 }
+
+const num = (v) => { if (typeof v === 'number') return v; const t = clean(v).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.'); return /^\d+(\.\d+)?$/.test(t) ? parseFloat(t) : null; };
+const SKIP = /^(م|#|no\.?|الرقم|رقم|التسلسل|المجموع|المجموع الكلي|الإجمالي|المتوسط|النسبة|الشعبة|الصف|التقدير|المستوى|ملاحظات)/i;
+const MAXROW = /^(الدرجة\s*العظمى|النهاية\s*العظمى|الدرجة\s*الكلية|الدرجة\s*الكبرى|العظمى|الدرجة|من)$/;
+// Reads a grade record: one name column + one numeric column per assessment (title in header, max in "(20)", "/20", "من 20" or in a "الدرجة العظمى" row).
+export function parseGrades(buf) {
+  const wb = XLSX.read(buf, { type: 'array' });
+  for (const sn of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+    const hi = rows.findIndex((r) => r.some((c) => /اسم|name/i.test(clean(c)))); if (hi < 0) continue;
+    const head = rows[hi]; const body = rows.slice(hi + 1);
+    const cands = []; head.forEach((c, i) => { if (/اسم|name/i.test(clean(c))) cands.push(i); });
+    const arCount = (col) => body.reduce((a, r) => a + (isName(arName(r[col])) ? 1 : 0), 0);
+    const nameCol = cands.reduce((b, i) => (b < 0 || arCount(i) > arCount(b) ? i : b), -1); if (nameCol < 0 || arCount(nameCol) === 0) continue;
+    const maxRow = body.find((r) => MAXROW.test(clean(r[nameCol])));
+    const students = body.filter((r) => r !== maxRow && !MAXROW.test(clean(r[nameCol]))).map((r) => ({ r, name: arName(r[nameCol]) })).filter((x) => isName(x.name));
+    const cols = [];
+    head.forEach((c, j) => {
+      const h = clean(c); if (j === nameCol || !h || SKIP.test(h)) return;
+      const vals = students.map((x) => num(x.r[j])); if (!vals.some((v) => v != null)) return;
+      let max = null, title = h; const m = h.match(/(?:\(|\[|\/|من\s*)\s*(\d+(?:\.\d+)?)\s*\)?\]?/);
+      if (m) { max = parseFloat(m[1]); title = clean(h.replace(m[0], ' ').replace(/[()[\]\/]/g, ' ')) || h; }
+      if (max == null && maxRow) max = num(maxRow[j]);
+      cols.push({ title, max, top: Math.max(...vals.filter((v) => v != null)), vals });
+    });
+    if (cols.length) return { names: students.map((x) => x.name), cols };
+  }
+  return null;
+}
+export function gradesTemplate(names) {
+  const aoa = [['الاسم', 'اختبار قصير 1', 'نشاط 1'], ['الدرجة العظمى', 20, 10], ...names.map((n) => [n, '', ''])];
+  return xlsxBlob('الدرجات', aoa, [30, 16, 12]);
+}
