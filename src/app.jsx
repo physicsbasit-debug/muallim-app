@@ -289,7 +289,7 @@ function PlanAlert({ go, settings, classes }) {
   return <section class="sec"><div class="row"><div class="grow"><h2 class="h2">خطة الدروس</h2></div><button class="btn alt sm press" onClick={() => go('plan')}>فتح الخطة</button></div>
     {late.map(({ c, st }) => <button key={c.id} role="alert" class="card press" style="background:var(--re-b);color:var(--re-f);text-align:start" onClick={() => go('plan', { classId: c.id })}><b>⚠ {c.name}: متأخر {st.late.length} {st.late.length > 2 ? 'دروس' : st.late.length === 2 ? 'درسان' : 'درس'}</b><span style="font-size:14px">أقدمها: {st.late[0].title}</span></button>)}
     {late.length === 0 && <div class="card"><span class="muted" style="margin:0">لا تأخر في خطتك حتى اليوم 👍</span></div>}
-    <div class="muted" style="font-size:13px">{rows.map(({ c, st }) => c.name + ': ' + st.done + '/' + st.total).join(' · ')}</div></section>;
+    <div class="pchips">{rows.map(({ c, st }) => <button key={c.id} class="pchip press" onClick={() => go('plan', { classId: c.id })} aria-label={c.name + ': أُنجز ' + st.done + ' من ' + st.total}><span class="pn">{c.name}</span><span class="pb"><i style={'width:' + Math.round(st.done / st.total * 100) + '%'} /></span><span class="pc"><bdi>{st.done}</bdi> من <bdi>{st.total}</bdi></span></button>)}</div></section>;
 }
 function PlanScreen({ go, notify, settings, classId }) {
   const classes = useClasses(); const plans = settings.plans || {}; const [cid, setCid] = useState(classId || null); const id = cid || (classes[0] && classes[0].id);

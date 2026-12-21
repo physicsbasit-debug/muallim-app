@@ -340,3 +340,10 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .nav button.mid[aria-current=page]{background:var(--acc);color:var(--onacc)}
 .nav button[aria-current=page]{background:var(--acc);color:var(--onacc)}
 .gb{min-width:78px;font-size:13px}.gab{color:#8a6d1d;font-weight:800}
+
+.pchips{display:flex;flex-wrap:wrap;gap:8px}
+.pchip{display:flex;flex-direction:column;gap:4px;min-width:96px;flex:1 1 96px;padding:8px 10px;border-radius:12px;background:var(--card,rgba(255,255,255,.06));border:1px solid var(--bd,rgba(255,255,255,.1));color:inherit;text-align:start;font:inherit}
+.pchip .pn{font-weight:700;font-size:15px}
+.pchip .pc{font-size:12px;opacity:.75}
+.pchip .pb{height:5px;border-radius:3px;background:rgba(127,127,127,.25);overflow:hidden}
+.pchip .pb i{display:block;height:100%;background:var(--acc);border-radius:3px}
