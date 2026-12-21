@@ -72,7 +72,7 @@ export function parseGrades(buf) {
   return null;
 }
 export function gradesTemplate(names) {
-  const tools = [['اختبار قصير 1', 20], ['اختبار قصير 2', 20], ['نشاط 1', 10], ['نشاط 2', 10], ['مهمة أدائية', 10], ['مشروع', 20], ['مشاركة صفية', 10]];
+  const tools = [['اختبار قصير 1', 20]];
   const aoa = [['الاسم', ...tools.map((t) => t[0])], ['الدرجة العظمى', ...tools.map((t) => t[1])], ...names.map((n) => [n, ...tools.map(() => '')])];
   return xlsxBlob('الدرجات', aoa, [30, ...tools.map(() => 14)]);
 }
