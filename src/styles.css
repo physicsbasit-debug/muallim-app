@@ -347,3 +347,4 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .pchip .pc{font-size:12px;opacity:.75}
 .pchip .pb{height:5px;border-radius:3px;background:rgba(127,127,127,.25);overflow:hidden}
 .pchip .pb i{display:block;height:100%;background:var(--acc);border-radius:3px}
+.ccard .clast.ph{visibility:hidden}
