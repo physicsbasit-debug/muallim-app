@@ -51,9 +51,11 @@ export function rowsFromItems(items) {
   return out;
 }
 // Some ministry PDFs store lam ligatures reversed (احلركة = الحركة): repair them when the whole document shows it
-const LIG_BAD = /ا[حخجم]ل|األ|اإل|اآل|اال/g, LIG_OK = /ال[حخجم]/g;
+const LIG_BAD = /ا[حخجم]ل|ا[جحخ]مل|األ|اإل|اآل|اال|[^\s]الت(?=\s|$)/g, LIG_OK = /ال[حخجم]/g;
 export const needsLigRepair = (txt) => { const bad = (txt.match(LIG_BAD) || []).length, ok = (txt.match(LIG_OK) || []).length; return bad >= 3 && bad > ok * 2; };
-export const repairLig = (t) => t.replace(/(^|[\s(\-\/وفب])ا([حخجم])ل/g, '$1ال$2').replace(/اإل/g, 'الإ').replace(/اآل/g, 'الآ').replace(/األ/g, 'الأ').replace(/اال/g, 'الا').replace(/منوذج/g, 'نموذج').replace(/(^|\s)يف(?=\s|$)/g, '$1في');
+const FIXW = { حتت: 'تحت', متثيل: 'تمثيل', املالهي: 'الملاهي', المالهي: 'الملاهي', منوذج: 'نموذج', يف: 'في' };
+export const repairLig = (t) => t.replace(/(^|[\s(\-\/وفب])ا([جحخ])مل/g, '$1الم$2').replace(/(^|[\s(\-\/وفب])ا([حخجم])ل/g, '$1ال$2').replace(/اإل/g, 'الإ').replace(/اآل/g, 'الآ').replace(/األ/g, 'الأ').replace(/اال/g, 'الا')
+  .replace(/(\S)الت(?=\s|$|[)،.؟])/g, '$1لات').split(/(\s+)/).map((w) => FIXW[w] || w).join('');
 const digits = (t) => String(t).replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 1632);
 // The date cell is mixed-direction ("2026/9/10-6" = 6–10 Sep ; "2026/10/1-9/27" = 27 Sep – 1 Oct) and the glyph order of
 // separators is unreliable, so read the digits only: Y + end(M,D) + [start M] + start D, where start..end is one school week.
@@ -73,19 +75,21 @@ export function bulletinPage(items0) {
   const dateIts = its.filter((i) => /^[\d٠-٩\/\-\s]+$/.test(i.s) && i.x >= dcx - 60 && i.x + i.w <= dcx + 60 && i.y < hD.y - 8);
   const weeks = grp(dateIts).map((r) => ({ y: r.y, end: weekEnd(r.it.sort((a, b) => a.x - b.x).map((i) => i.s).join('')) })).filter((w) => w.end);
   if (!weeks.length) return null; const firstY = weeks[0].y;
-  const per = its.filter((i) => i.y > firstY + 8 && i.x + i.w < hL.x).reduce((m, i) => Math.max(m, i.x + i.w), 0);
-  const body = its.filter((i) => i.y < firstY + 14 && i.x >= per - 2 && i.x + i.w <= ucx - 12 && !/^[\d٠-٩\/\-\s]+$/.test(i.s));
+  const hdr = its.filter((i) => !/^[\d٠-٩\/\-\s+]+$/.test(i.s) && i.x + i.w < hL.x - 20 && i.y > hL.y - 70 && i.y < hL.y + 50); const per = hdr.reduce((m, i) => Math.max(m, i.x + i.w), 0); const hBot = hdr.reduce((m, i) => Math.min(m, i.y), hL.y);
+  const body = its.filter((i) => i.y < hBot - 4 && i.x >= per - 2 && i.x + i.w <= ucx - 12 && !/^[\d٠-٩\/\-\s]+$/.test(i.s));
   const lines = grp(body).map((r) => ({ y: r.y, text: clean((rowsFromItems(r.it)[0] || []).join(' ')), h: Math.max(...r.it.map((i) => i.h || 0)) })).filter((l) => l.text);
   if (!lines.length) return { lessons: [], weeks: weeks.length };
   // lines of one table cell sit at a fixed pitch; a bigger jump means the next week's cell
-  const hs = lines.map((l) => l.h).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 12; const gaps = lines.slice(1).map((l, i) => lines[i].y - l.y); const minGap = gaps.length ? Math.min(...gaps) : 0;
-  const pitch = minGap > 0 && minGap < h * 1.8 ? minGap : h * 1.5; const clusters = []; lines.forEach((l, i) => { if (i && lines[i - 1].y - l.y <= pitch * 1.04 + 0.2) clusters[clusters.length - 1].push(l); else clusters.push([l]); });
-  const cc = clusters.map((c) => c.reduce((a, l) => a + l.y, 0) / c.length); const W = weeks.length, C = clusters.length, EMP = 40;
-  const f = Array.from({ length: W + 1 }, () => Array(C + 1).fill(Infinity)), back = Array.from({ length: W + 1 }, () => Array(C + 1).fill(false)); f[0][0] = 0;
-  for (let w = 1; w <= W; w++) for (let c = 0; c <= C; c++) { if (f[w - 1][c] + EMP < f[w][c]) { f[w][c] = f[w - 1][c] + EMP; back[w][c] = false; } if (c > 0 && f[w - 1][c - 1] + Math.abs(cc[c - 1] - weeks[w - 1].y) < f[w][c]) { f[w][c] = f[w - 1][c - 1] + Math.abs(cc[c - 1] - weeks[w - 1].y); back[w][c] = true; } }
-  const of = Array(W).fill(-1); let c = C; for (let w = W; w >= 1; w--) { if (back[w][c]) { of[w - 1] = c - 1; c--; } }
-  const out = []; weeks.forEach((wk, wi) => { if (of[wi] < 0) return; const ls = []; clusters[of[wi]].forEach((l) => { if (/^[-–−]/.test(l.text)) ls.push(clean(l.text.replace(/^[-–−]\s*/, ''))); else if (ls.length) ls[ls.length - 1] = clean(ls[ls.length - 1] + ' ' + l.text); });
-    ls.forEach((t) => { if (/^\(.*\)$/.test(t) || /عيد/.test(t)) return; out.push({ title: t, date: wk.end, wi }); }); });
+  const hs = lines.map((l) => l.h).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 12;
+  // paragraphs = a bullet line + its wrapped lines; weeks own consecutive paragraphs, centred (roughly) on the week's row
+  const paras = []; lines.forEach((l) => { if (/^[-–−]/.test(l.text)) paras.push({ t: clean(l.text.replace(/^[-–−]\s*/, '')), ys: [l.y] }); else if (paras.length) { const p = paras[paras.length - 1]; p.t = clean(p.t + ' ' + l.text); p.ys.push(l.y); } });
+  const W = weeks.length, P = paras.length, EMP = 40, pitch = h * 1.5;
+  const cen = (k, l) => { let t = 0, n = 0; for (let i = k; i < l; i++) paras[i].ys.forEach((y) => { t += y; n++; }); return n ? t / n : 0; };
+  const gapPen = (k, l) => { let t = 0; for (let i = k; i + 1 < l; i++) t += Math.max(0, paras[i].ys[paras[i].ys.length - 1] - paras[i + 1].ys[0] - pitch); return t; };
+  const f = Array.from({ length: W + 1 }, () => Array(P + 1).fill(Infinity)), back = Array.from({ length: W + 1 }, () => Array(P + 1).fill(0)); f[0][0] = 0;
+  for (let w = 1; w <= W; w++) for (let l = 0; l <= P; l++) for (let k = 0; k <= l; k++) { if (f[w - 1][k] === Infinity) continue; const c = k === l ? EMP : Math.abs(cen(k, l) - weeks[w - 1].y) + gapPen(k, l); if (f[w - 1][k] + c < f[w][l]) { f[w][l] = f[w - 1][k] + c; back[w][l] = k; } }
+  const spans = []; let e = P; for (let w = W; w >= 1; w--) { const k = back[w][e]; spans[w - 1] = [k, e]; e = k; }
+  const out = []; weeks.forEach((wk, wi) => { const [k, l] = spans[wi]; for (let i = k; i < l; i++) { const t = paras[i].t; if (/^\(.*\)$/.test(t) || /عيد/.test(t)) continue; out.push({ title: t, date: wk.end, wi }); } });
   return { lessons: out, weeks: weeks.length };
 }
 export async function parsePlanPdf(file, onProgress) {
@@ -98,6 +102,8 @@ export async function parsePlanPdf(file, onProgress) {
 }
 export function planFromPages(pages) {
   const fix = needsLigRepair(pages.flat().map((i) => fixStr(i.s)).join(' ')) ? repairLig : (t) => t; pages = pages.map((pg) => pg.map((i) => ({ ...i, s: fix(fixStr(i.s)) })));
+  const subj = []; let prev = null; pages.forEach((pg) => { const t = norm(pg.map((i) => i.s).join(' ')); const m = /فيزياء/.test(t) ? 'phys' : /كيمياء|احياء|رياضيات|علوم الارض/.test(t) ? 'other' : prev; subj.push(m); prev = m; });
+  if (subj.includes('phys')) pages = pages.filter((_, i) => subj[i] !== 'other'); // a combined bulletin: keep the physics pages only
   const bl = []; let wk = 0; pages.forEach((pg) => { const r = bulletinPage(pg); if (r) { r.lessons.forEach((l) => bl.push({ title: l.title, week: wk + l.wi + 1, date: l.date, tool: null })); wk += r.weeks; } });
   if (bl.length >= 3) { const m = new Map(); bl.forEach((l) => { const k = norm(l.title); const e = m.get(k); if (e) e.date = l.date; else m.set(k, { ...l }); }); return [...m.values()]; } // a lesson spread over several weeks is one lesson, due at the end of its last week
   const rows = pages.flatMap((pg) => rowsFromItems(pg)); const out = parsePlanRows(rows); const num = /^(\d{1,2}|[٠-٩]{1,2})[\s.\-)]+(.{3,})$/;
