@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
+import { parsePlanXlsx, parsePlanPdf, planStats, dueOf } from './plan.js';
 import { parseTimetableXlsx, gridFromWords, ocrWords, matchClass, classKey } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
 
@@ -110,6 +111,7 @@ function Today({ go, settings }) {
     </Top>
     <div class="body">
       {classes.length > 0 && <TodayPlan go={go} settings={settings} classes={classes} />}
+      {classes.length > 0 && <PlanAlert go={go} settings={settings} classes={classes} />}
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
         : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
           <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null && <span class="clast">حضور آخر حصة {c.last}%</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
@@ -278,6 +280,58 @@ function TimesSheet({ times, close }) {
     {v.map((t, i) => <div key={i} class="row" style="gap:8px"><b style="min-width:62px">الحصة {i + 1}</b><input type="time" aria-label={'بداية الحصة ' + (i + 1)} value={t.s} onInput={(e) => set(i, 's', e.target.value)} class="grow" /><span>–</span><input type="time" aria-label={'نهاية الحصة ' + (i + 1)} value={t.e} onInput={(e) => set(i, 'e', e.target.value)} class="grow" /></div>)}
     {bad && <div class="muted" style="margin:0;color:var(--re-f)">نهاية كل حصة يجب أن تكون بعد بدايتها.</div>}
     <button class="btn press" disabled={bad} onClick={save}>حفظ الأوقات</button></Sheet>;
+}
+function PlanAlert({ go, settings, classes }) {
+  const plans = settings.plans || {}; const today = todayISO();
+  const rows = classes.map((c) => ({ c, st: planStats(plans[c.id], today) })).filter((x) => x.st.total > 0);
+  if (!rows.length) return <section class="sec"><button class="card row-card press" onClick={() => go('plan')}><div class="grow"><div class="rn">خطة الدروس</div><div class="muted">استورد خطتك لتتابع التقدّم وتصلك تنبيهات التأخر</div></div></button></section>;
+  const late = rows.filter((x) => x.st.late.length);
+  return <section class="sec"><div class="row"><div class="grow"><h2 class="h2">خطة الدروس</h2></div><button class="btn alt sm press" onClick={() => go('plan')}>فتح الخطة</button></div>
+    {late.map(({ c, st }) => <button key={c.id} role="alert" class="card press" style="background:var(--re-b);color:var(--re-f);text-align:start" onClick={() => go('plan', { classId: c.id })}><b>⚠ {c.name}: متأخر {st.late.length} {st.late.length > 2 ? 'دروس' : st.late.length === 2 ? 'درسان' : 'درس'}</b><span style="font-size:14px">أقدمها: {st.late[0].title}</span></button>)}
+    {late.length === 0 && <div class="card"><span class="muted" style="margin:0">لا تأخر في خطتك حتى اليوم 👍</span></div>}
+    <div class="muted" style="font-size:13px">{rows.map(({ c, st }) => c.name + ': ' + st.done + '/' + st.total).join(' · ')}</div></section>;
+}
+function PlanScreen({ go, notify, settings, classId }) {
+  const classes = useClasses(); const plans = settings.plans || {}; const [cid, setCid] = useState(classId || null); const id = cid || (classes[0] && classes[0].id);
+  const plan = (id && plans[id]) || { termStart: null, lessons: [] }; const today = todayISO(); const st = planStats(plan, today);
+  const [imp, setImp] = useState(null); const [busy, setBusy] = useState(false); const [nt, setNt] = useState(''); const xl = useRef(); const pf = useRef();
+  const save = (p) => setSetting('plans', { ...plans, [id]: p });
+  const upd = (lid, o) => save({ ...plan, lessons: plan.lessons.map((l) => (l.id === lid ? { ...l, ...o } : l)) });
+  async function onFile(e, pdf) { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setBusy(true); try { const rows = pdf ? await parsePlanPdf(f) : parsePlanXlsx(await f.arrayBuffer()); if (!rows.length) { notify('لم أجد دروسًا في الملف'); return; } setImp(rows); } catch (err) { notify(pdf ? 'تعذّرت قراءة الـPDF (يحتاج اتصالًا بالإنترنت). جرّب ملف Excel' : 'تعذّرت قراءة الملف'); } finally { setBusy(false); } }
+  const add = () => { const t = nt.trim(); if (!t) return; save({ ...plan, lessons: [...plan.lessons, { id: Date.now(), title: t, week: null, date: null, tool: null, done: false }] }); setNt(''); };
+  if (!classes.length) return <><Top title="خطة الدروس" sub="تقدّمك في المنهج" back={() => go('today')} /><div class="body"><div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p></div></div></>;
+  const usesWeek = plan.lessons.some((l) => l.week && !l.date);
+  return <><Top title="خطة الدروس" sub="تقدّمك في المنهج" back={() => go('today')} />
+    <div class="body">
+      <label class="row" style="gap:10px"><span class="grow" style="font-weight:800">الشعبة</span><select aria-label="الشعبة" value={String(id)} onChange={(e) => setCid(+e.target.value)}>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <input ref={xl} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => onFile(e, false)} /><input ref={pf} type="file" accept="application/pdf" hidden onChange={(e) => onFile(e, true)} />
+      <div style="display:flex;gap:8px"><button class="btn alt sm press grow" disabled={busy} onClick={() => xl.current.click()}><Icon d={P.down} size={20} /><span>استيراد من Excel</span></button><button class="btn alt sm press grow" disabled={busy} onClick={() => pf.current.click()}><Icon d={P.down} size={20} /><span>{busy ? 'جارٍ القراءة…' : 'استيراد من PDF'}</span></button></div>
+      {plan.lessons.length > 0 && <section class="card" style="gap:6px"><div style="font-weight:800">{st.done} من {st.total} نُفِّذ</div><div class="pickbar" aria-hidden="true"><i style={'width:' + Math.round(100 * st.done / Math.max(1, st.total)) + '%'} /></div>
+        {st.late.length > 0 ? <div style="color:var(--re-f);font-weight:800">⚠ متأخر {st.late.length} من دروسك عن موعده</div> : <div class="muted" style="margin:0">لا تأخر حتى اليوم</div>}</section>}
+      {usesWeek && <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">بداية الأسبوع 1</span><input type="date" aria-label="تاريخ بداية الأسبوع الأول" value={plan.termStart || ''} onInput={(e) => save({ ...plan, termStart: e.target.value || null })} /></label>}
+      {plan.lessons.length === 0 && <div class="card"><p class="muted" style="margin:0">لا خطة لهذه الشعبة بعد. استورد خطتك من Excel أو PDF، أو أضف الدروس يدويًا بالأسفل. يلزم عمود لعنوان الدرس، وأعمدة اختيارية للتاريخ أو الأسبوع وأداة التقويم.</p></div>}
+      {plan.lessons.map((l) => { const due = dueOf(l, plan.termStart); const late = !l.done && due && due < today;
+        return <div key={l.id} class="card" style={'gap:6px;padding:10px 12px;' + (late ? 'border:2px solid var(--re-f)' : l.done ? 'opacity:.7' : '')}>
+          <div class="row" style="gap:10px"><button class={'tag press' + (l.done ? ' on p' : '')} aria-pressed={l.done} aria-label={'تنفيذ ' + l.title} onClick={() => upd(l.id, { done: !l.done, doneDate: !l.done ? today : null })} style="min-width:44px;justify-content:center">{l.done ? '✓' : ''}</button>
+            <div class="grow" style="font-weight:800">{l.title}</div><button class="iconbtn press" aria-label="حذف الدرس" onClick={() => save({ ...plan, lessons: plan.lessons.filter((x) => x.id !== l.id) })}>×</button></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:13px">{due && <span class={'chip ' + (late ? 'k-re' : 'k-su')}>{late ? 'متأخر · ' : ''}{l.date ? due : 'أسبوع ' + l.week + ' · ' + due}</span>}{l.done && l.doneDate && <span class="chip k-ma">نُفِّذ {l.doneDate}</span>}
+            {l.tool && <button class={'tag press' + (l.toolDone ? ' on p' : '')} style="min-height:30px;font-size:12px" aria-pressed={!!l.toolDone} onClick={() => upd(l.id, { toolDone: !l.toolDone })}>{l.toolDone ? '✓ ' : ''}تقويم: {l.tool}</button>}</div></div>; })}
+      <div class="row" style="gap:8px"><label class="field grow"><input aria-label="درس جديد" placeholder="أضف درسًا" value={nt} onInput={(e) => setNt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} /></label><button class="btn sm press" onClick={add}>إضافة</button></div>
+      {plan.lessons.length > 0 && <button class="btn alt sm press" style="color:var(--re-f)" onClick={() => { if (confirm('حذف خطة هذه الشعبة؟')) save({ termStart: null, lessons: [] }); }}>حذف الخطة</button>}
+    </div>
+    {imp && <PlanImport rows={imp} classes={classes} plans={plans} cur={id} close={() => setImp(null)} notify={notify} />}</>;
+}
+function PlanImport({ rows, classes, plans, cur, close, notify }) {
+  const [rs, setRs] = useState(rows); const curKey = classKey((classes.find((c) => c.id === cur) || {}).name || '');
+  const [sel, setSel] = useState(() => classes.filter((c) => c.id === cur || (curKey && classKey(c.name) && classKey(c.name).split('/')[0] === curKey.split('/')[0])).map((c) => c.id));
+  const hasWeek = rs.some((r) => r.week && !r.date); const [ts, setTs] = useState('');
+  async function apply() { const np = { ...plans }; sel.forEach((cid) => { const old = (plans[cid] || {}).lessons || []; np[cid] = { termStart: ts || (plans[cid] || {}).termStart || null, lessons: rs.map((r, i) => { const o = old.find((x) => x.title === r.title); return { id: Date.now() + i, ...r, done: o ? o.done : false, doneDate: o ? o.doneDate : null, toolDone: o ? o.toolDone : false }; }) }; }); await setSetting('plans', np); notify('استُوردت ' + rs.length + ' درسًا إلى ' + sel.length + ' شعبة'); close(); }
+  return <Sheet onClose={close}><h2 class="h2">مراجعة الخطة المستوردة</h2>
+    <div class="muted" style="margin:0">{rs.length} درسًا. احذف ما لا يلزم بالضغط على ×. ما نُفِّذ سابقًا من الدروس نفسها يبقى منفّذًا.</div>
+    <div style="max-height:34vh;overflow:auto;display:flex;flex-direction:column;gap:4px">{rs.map((r, i) => <div key={i} class="row" style="gap:8px;font-size:14px"><span class="grow">{r.title}{r.week && !r.date ? ' · أسبوع ' + r.week : ''}{r.date ? ' · ' + r.date : ''}{r.tool ? ' · ' + r.tool : ''}</span><button class="iconbtn press" aria-label="حذف" onClick={() => setRs(rs.filter((_, j) => j !== i))}>×</button></div>)}</div>
+    {hasWeek && <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">بداية الأسبوع 1</span><input type="date" aria-label="بداية الأسبوع الأول" value={ts} onInput={(e) => setTs(e.target.value)} /></label>}
+    <div style="font-weight:800">تطبيق على الشعب</div><div style="display:flex;gap:6px;flex-wrap:wrap">{classes.map((c) => <button key={c.id} class={'tag press' + (sel.includes(c.id) ? ' on p' : '')} aria-pressed={sel.includes(c.id)} onClick={() => setSel(sel.includes(c.id) ? sel.filter((x) => x !== c.id) : [...sel, c.id])}>{c.name}</button>)}</div>
+    <button class="btn press" disabled={!rs.length || !sel.length} onClick={apply}>اعتماد الخطة</button></Sheet>;
 }
 function TodayPlan({ go, settings, classes }) {
   const [now, setNow] = useState(() => new Date()); useEffect(() => { const t = setInterval(() => setNow(new Date()), 20000); return () => clearInterval(t); }, []);
@@ -543,6 +597,8 @@ function SessionRun({ classId, period0, go, notify, settings }) {
         {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} rec={rec} />}
         {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
         {tool === 'end' && <section class="card" aria-label="ختام الحصة">
+          {(() => { const pl = (settings.plans || {})[classId]; const nx = pl && pl.lessons.find((l) => !l.done); return nx ? <div class="card" style="background:var(--selbg);gap:6px"><div class="muted" style="margin:0;font-size:13px">الدرس التالي في خطتك</div><div style="font-weight:800">{nx.title}</div>
+            <button class="btn sm press" onClick={async () => { await setSetting('plans', { ...settings.plans, [classId]: { ...pl, lessons: pl.lessons.map((l) => (l.id === nx.id ? { ...l, done: true, doneDate: todayISO() } : l)) } }); upMeta({ topic: nx.title, done: 1 }); notify('سُجّل «' + nx.title + '» منفَّذًا في خطتك'); }}>نُفِّذ كاملًا اليوم ✓</button></div> : null; })()}
           <h2 class="h2">كيف سارت الحصة؟</h2>
           <div class="seg" role="group" aria-label="تنفيذ الدرس">{DONE.map(([v, l]) => <button key={v} aria-pressed={meta.done === v} onClick={() => upMeta({ done: meta.done === v ? 0 : v })}>{l}</button>)}</div>
           <label class="field"><input aria-label="عنوان الدرس" placeholder="عنوان الدرس (اختياري)" value={meta.topic} onInput={(e) => upMeta({ topic: e.target.value })} /></label>
@@ -773,7 +829,7 @@ export function App() {
   useEffect(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }, []);
   const go = (n, p = {}) => setR({ n, ...p });
   const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
-  const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings' || r.n === 'timetable') ? 'today' : r.n;
+  const tab = r.n === 'student' ? (r.back || 'search') : (r.n === 'search' || r.n === 'settings' || r.n === 'timetable' || r.n === 'plan') ? 'today' : r.n;
   const tabs = [['today', 'اليوم', P.cal], ['classes', 'الصفوف', P.users], ['session', 'الحصة', P.grid], ['levels', 'المستويات', P.chart]];
   if (!rows) return null;
   if (r.n === 'welcome') return <Welcome go={go} date={dateLabel()} stats={stats} skip={!!settings.skipWelcome} setSkip={(v) => setSetting('skipWelcome', v)} />;
@@ -783,6 +839,7 @@ export function App() {
     {r.n === 'classes' && <Classes go={go} notify={notify} />}
     {r.n === 'session' && <Session classId={r.classId} period={r.period} go={go} notify={notify} settings={settings} />}
     {r.n === 'search' && <Search go={go} />}
+    {r.n === 'plan' && <PlanScreen go={go} notify={notify} settings={settings} classId={r.classId} />}
     {r.n === 'timetable' && <Timetable go={go} notify={notify} settings={settings} />}
     {r.n === 'student' && <Student id={r.id} go={go} notify={notify} back={r.back} />}
     {r.n === 'levels' && <Levels go={go} notify={notify} settings={settings} />}
