@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
-import { db, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
+import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob } from './excel.js';
 import { Welcome, About } from './welcome.jsx';
 
@@ -8,7 +8,7 @@ const P = {
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', users: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2 20a7 7 0 0114 0M17 4.5a3.5 3.5 0 010 6.5M19 20a6 6 0 00-3-5.2',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5', more: 'M5 12h.01M12 12h.01M19 12h.01',
   back: 'M15 5l-7 7 7 7', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', clock: 'M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z',
-  play: 'M7 4l13 8-13 8z', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', alert: 'M12 8v5M12 16.5v.01M12 3a9 9 0 100 18 9 9 0 000-18z', book: 'M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11', doc: 'M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'
+  play: 'M7 4l13 8-13 8z', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', alert: 'M12 8v5M12 16.5v.01M12 3a9 9 0 100 18 9 9 0 000-18z', book: 'M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11', doc: 'M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', shuf: 'M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5', ask: 'M9.5 9a2.5 2.5 0 115 .5c0 1.5-2.5 2-2.5 3.5M12 17.5v.01M12 3a9 9 0 100 18 9 9 0 000-18z', flag: 'M5 21V4M5 4h12l-2 4 2 4H5', pause: 'M8 5v14M16 5v14', next: 'M5 5l9 7-9 7zM18 5v14', redo: 'M4 12a8 8 0 108-8M4 4v5h5', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'
 };
 const Icon = ({ d, size = 24, sw = 2 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const AV = [['#0A4F4A', '#D3EBE8'], ['#1B4B9B', '#DCE7FA'], ['#7A4A00', '#FBE6C4'], ['#8F2236', '#F8DCE0'], ['#4B3396', '#E6DFF7'], ['#14623A', '#D9F0DF']];
@@ -68,14 +68,14 @@ function buildReport(kind, name, gender, d) {
   return L.join('\n');
 }
 
-const COL = ['#0E7A6E', '#4056C4', '#CF4A3A', '#A8680A', '#7040B5'];
+const COL = ['#3B6EA8', '#247A70', '#A55A16', '#7A5AA6', '#4F7A3E'];
 const colOf = (id) => COL[Math.abs(id || 0) % COL.length];
 function Ring({ pct, size = 68, color, label }) {
   const r = (size - 10) / 2, c = 2 * Math.PI * r, m = size / 2;
   return <div class="ring" role="img" aria-label={label + ' ' + pct + '%'} style={'width:' + size + 'px;height:' + size + 'px'}><svg width={size} height={size} viewBox={'0 0 ' + size + ' ' + size} aria-hidden="true"><circle cx={m} cy={m} r={r} fill="none" stroke="var(--ln)" stroke-width="7" /><circle cx={m} cy={m} r={r} fill="none" stroke={color} stroke-width="7" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - pct / 100)} transform={'rotate(-90 ' + m + ' ' + m + ')'} /></svg><b>{pct}%</b></div>;
 }
-function Top({ title, sub, back, right, children, big }) {
-  return <header class={'hero' + (big ? ' big' : '')}><div class="hero-r">{back && <button class="iconbtn press" aria-label="رجوع" onClick={back}><span style="transform:scaleX(-1);display:flex"><Icon d={P.back} sw={2.2} /></span></button>}
+function Top({ title, sub, back, right, children, big, compact }) {
+  return <header class={'hero' + (big ? ' big' : '') + (compact ? ' compact' : '')}><div class="hero-r">{back && <button class="iconbtn press" aria-label="رجوع" onClick={back}><span style="transform:scaleX(-1);display:flex"><Icon d={P.back} sw={2.2} /></span></button>}
     <div class="grow"><h1>{title}</h1>{sub && <div class="sub">{sub}</div>}</div>{right}</div>{children}</header>;
 }
 function Sheet({ children, onClose }) {
@@ -181,16 +181,117 @@ function Session({ classId, go, notify, settings }) {
         : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
   return <SessionRun key={classId} classId={classId} go={go} notify={notify} settings={settings} />;
 }
+const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['qa', 'تقويم', P.ask], ['end', 'الختام', P.flag]];
+const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {} };
+const mmss = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function Timer({ phases, onEdit }) {
+  const [i, setI] = useState(0); const [rem, setRem] = useState(phases[0].m * 60); const [run, setRun] = useState(false); const [msg, setMsg] = useState('');
+  const end = useRef(0); const lock = useRef(null);
+  useEffect(() => {
+    if (!run) return; end.current = Date.now() + rem * 1000;
+    const t = setInterval(() => {
+      const l = Math.max(0, Math.ceil((end.current - Date.now()) / 1000)); setRem(l);
+      if (l <= 0) { vib(); if (i < phases.length - 1) { setMsg('انتهت مرحلة ' + phases[i].n + '. بدأت مرحلة ' + phases[i + 1].n); setRem(phases[i + 1].m * 60); setI(i + 1); } else { setRun(false); setMsg('انتهى وقت الحصة'); } }
+    }, 250);
+    return () => clearInterval(t);
+  }, [run, i]);
+  useEffect(() => {
+    if (run && navigator.wakeLock) navigator.wakeLock.request('screen').then((l) => { lock.current = l; }).catch(() => {});
+    return () => { if (lock.current) { lock.current.release().catch(() => {}); lock.current = null; } };
+  }, [run]);
+  const ph = phases[i]; const total = ph.m * 60; const col = COL[i % COL.length];
+  const r = 96, c = 2 * Math.PI * r;
+  const goTo = (k) => { setI(k); setRem(phases[k].m * 60); setMsg(''); };
+  const reset = () => { setRun(false); goTo(0); };
+  const all = phases.reduce((a, p) => a + p.m, 0);
+  return <section class="card tmr" aria-label="مؤقّت مراحل الحصة">
+    <div class="phases" role="group" aria-label="مراحل الحصة">{phases.map((p, k) => <button key={k} class={'phase press' + (k === i ? ' on' : '') + (k < i ? ' done' : '')} style={'--pc:' + COL[k % COL.length]} aria-pressed={k === i} onClick={() => { setRun(false); goTo(k); }}><span>{p.n}</span><b>{p.m} د</b></button>)}</div>
+    <div class="tring" role="timer" aria-label={'المتبقي من مرحلة ' + ph.n + ' ' + mmss(rem)}>
+      <svg viewBox="0 0 220 220" aria-hidden="true"><circle class="tk" cx="110" cy="110" r="106" fill="none" stroke-width="5" stroke-dasharray="1.5 9.6" /><circle cx="110" cy="110" r={r} fill="none" stroke="var(--ln)" stroke-width="14" /><circle cx="110" cy="110" r={r} fill="none" stroke={col} stroke-width="14" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - rem / total)} transform="rotate(-90 110 110)" style="transition:stroke-dashoffset 300ms linear" /></svg>
+      <div class="tin"><span class="tph">{ph.n}</span><b class="ttime">{mmss(rem)}</b></div>
+    </div>
+    <div class="live" role="status" aria-live="polite">{msg}</div>
+    <div class="tctl">
+      <button class="btn acc press grow" onClick={() => { setMsg(''); setRun(!run); }}><Icon d={run ? P.pause : P.play} size={22} /><span>{run ? 'إيقاف مؤقت' : rem < total || i > 0 ? 'متابعة' : 'ابدأ'}</span></button>
+      <button class="iconbtn press" style="width:56px;height:56px" aria-label="المرحلة التالية" disabled={i >= phases.length - 1} onClick={() => { goTo(i + 1); }}><Icon d={P.next} /></button>
+      <button class="iconbtn press" style="width:56px;height:56px" aria-label="إعادة من البداية" onClick={reset}><Icon d={P.redo} /></button>
+    </div>
+    <div class="tfoot"><span class="muted" style="margin:0">مدة الحصة {all} دقيقة</span><button class="btn alt sm press" onClick={onEdit}>تعديل المراحل</button></div>
+  </section>;
+}
+
+function PhasesSheet({ phases, close }) {
+  const [ps, setPs] = useState(phases.map((p) => ({ ...p })));
+  const upd = (k, f, v) => setPs(ps.map((p, j) => (j === k ? { ...p, [f]: v } : p)));
+  const ok = ps.length > 0 && ps.every((p) => p.n.trim() && p.m >= 1 && p.m <= 90);
+  return <Sheet onClose={close}><h2 class="h2">مراحل الحصة</h2>
+    {ps.map((p, k) => <div class="row" key={k}><label class="field grow" style="min-height:52px"><input aria-label={'اسم المرحلة ' + (k + 1)} value={p.n} onInput={(e) => upd(k, 'n', e.target.value)} /></label>
+      <label class="field" style="width:96px;min-height:52px;padding:0 10px"><input aria-label={'دقائق ' + p.n} type="number" inputmode="numeric" min="1" max="90" value={p.m} onInput={(e) => upd(k, 'm', +e.target.value)} style="text-align:center" /></label>
+      <button class="iconbtn press" aria-label={'حذف ' + p.n} disabled={ps.length <= 1} onClick={() => setPs(ps.filter((_, j) => j !== k))}><Icon d={P.trash} size={20} /></button></div>)}
+    <button class="btn alt sm press" disabled={ps.length >= 8} onClick={() => setPs([...ps, { n: 'مرحلة جديدة', m: 5 }])}>إضافة مرحلة</button>
+    <button class="btn press" disabled={!ok} onClick={async () => { await setSetting('phases', ps.map((p) => ({ n: p.n.trim(), m: Math.round(p.m) }))); close(); }}>حفظ</button></Sheet>;
+}
+
+function Pick({ classId, students, status, good }) {
+  const key = 'picked_' + classId + '_' + todayISO();
+  const [picked, setPicked] = useState([]); const [cur, setCur] = useState(null); const [spin, setSpin] = useState(null); const [done, setDone] = useState(false);
+  useEffect(() => { getSetting(key, []).then(setPicked); }, [classId]);
+  const pool = students.filter((s) => (status[s.id] || 0) !== 1);
+  const left = pool.filter((s) => !picked.includes(s.id));
+  async function go() {
+    let base = picked; let cand = left;
+    if (cand.length === 0) { base = []; cand = pool; }
+    if (!cand.length) return;
+    const ch = cand[Math.floor(Math.random() * cand.length)]; setDone(false);
+    const fin = async () => { setSpin(null); setCur(ch); const np = [...base, ch.id]; setPicked(np); await setSetting(key, np); };
+    if (calm()) { fin(); return; }
+    let n = 0; const t = setInterval(() => { setSpin(pool[Math.floor(Math.random() * pool.length)]); n++; if (n >= 11) { clearInterval(t); fin(); } }, 80);
+  }
+  const shown = spin || cur;
+  return <section class="card pickc" aria-label="اختيار طالب">
+    <div class="muted" style="margin:0">دور الصف الحالي: {Math.min(picked.length, pool.length)} من {pool.length} طالبًا حاضرًا</div>
+    <div class="pickbar" aria-hidden="true"><i style={'width:' + (pool.length ? Math.min(100, Math.round(picked.length / pool.length * 100)) : 0) + '%'} /></div>
+    <div class={'pickname' + (spin ? ' spin' : '')} role="status" aria-live="polite">{shown ? <><Avatar name={shown.name} id={shown.id} size={84} /><b>{shown.name}</b></> : <span class="muted" style="margin:0">اضغط «اختر طالبًا»</span>}</div>
+    <button class="btn acc press" disabled={pool.length === 0 || !!spin} onClick={go}><Icon d={P.shuf} size={22} /><span>{left.length === 0 && picked.length ? 'ابدأ دورًا جديدًا' : 'اختر طالبًا'}</span></button>
+    {cur && !spin && <button class="btn alt press" disabled={done} onClick={() => { good(cur.id); setDone(true); }}><Icon d={P.check} size={22} sw={2.6} /><span>{done ? 'سُجّلت له مشاركة إيجابية' : 'أجاب جيدًا: سجّل مشاركة إيجابية'}</span></button>}
+    <div class="muted" style="margin:0;font-size:13px">لا يتكرر الاختيار حتى يأخذ كل حاضر دوره. الغائبون مستثنون.</div>
+  </section>;
+}
+
+function Quick({ students, status, qs, setQs, qi, setQi }) {
+  const q = qs[qi]; const pool = students.filter((s) => (status[s.id] || 0) !== 1);
+  const setR = (id, v) => { const r = { ...q.r }; if (r[id] === v) delete r[id]; else r[id] = v; setQs(qs.map((x, j) => (j === qi ? { ...x, r } : x))); };
+  const ans = pool.filter((s) => q.r[s.id]); const okc = ans.filter((s) => q.r[s.id] === 1).length; const pct = ans.length ? Math.round(okc / ans.length * 100) : null;
+  const wrong = ans.filter((s) => q.r[s.id] === 2);
+  const verdict = pct == null ? '' : pct >= 80 ? 'فهم جيد. تابع' : pct >= 50 ? 'يحتاج مراجعة سريعة' : 'أعد الشرح';
+  const vk = pct == null ? '' : pct >= 80 ? 'k-ma' : pct >= 50 ? 'k-su' : 'k-re';
+  return <section class="card" aria-label="التقويم السريع">
+    <div class="qtabs" role="group" aria-label="الأسئلة">{qs.map((x, j) => <button key={j} class={'phase press' + (j === qi ? ' on' : '')} style="--pc:var(--pr)" aria-pressed={j === qi} onClick={() => setQi(j)}><span>سؤال {j + 1}</span></button>)}
+      <button class="phase press" style="--pc:var(--pr)" disabled={qs.length >= 10} onClick={() => { setQs([...qs, { q: '', r: {} }]); setQi(qs.length); }}><span>+ سؤال</span></button></div>
+    <label class="field"><input aria-label="نص السؤال (اختياري)" placeholder="نص السؤال (اختياري)" value={q.q} onInput={(e) => setQs(qs.map((x, j) => (j === qi ? { ...x, q: e.target.value } : x)))} /></label>
+    {pct != null && <div class="qsum" role="status"><b>{pct}%</b><span>أجابوا صوابًا ({okc} من {ans.length})</span><span class={'chip ' + vk}>{verdict}</span></div>}
+    {pool.length === 0 ? <p class="muted" style="margin:0">لا طلاب حاضرون.</p> : <div class="qlist">{pool.map((s) => { const v = q.r[s.id];
+      return <div class="qrow" key={s.id}><Avatar name={s.name} id={s.id} size={40} /><span class="grow nm2">{short(s.name)}</span>
+        <button class={'qb ok press' + (v === 1 ? ' on' : '')} aria-pressed={v === 1} aria-label={short(s.name) + ': إجابة صحيحة'} onClick={() => setR(s.id, 1)}><Icon d={P.check} size={22} sw={2.8} /></button>
+        <button class={'qb no press' + (v === 2 ? ' on' : '')} aria-pressed={v === 2} aria-label={short(s.name) + ': إجابة خاطئة'} onClick={() => setR(s.id, 2)}><Icon d={P.x} size={22} sw={2.8} /></button></div>; })}</div>}
+    {wrong.length > 0 && <div><div style="font-size:14px;font-weight:800;margin-bottom:6px">يحتاجون دعمًا في هذا السؤال</div><div style="display:flex;gap:6px;flex-wrap:wrap">{wrong.map((s) => <span key={s.id} class="chip k-re">{short(s.name)}</span>)}</div></div>}
+  </section>;
+}
+
 function SessionRun({ classId, go, notify, settings }) {
   const cls = useLive(() => db.classes.get(classId), [classId]);
   const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
-  const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG;
-  const [period, setPeriod] = useState(1); const date = todayISO();
+  const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG; const phases = settings.phases || DEF_PHASES;
+  const [period, setPeriod] = useState(1); const date = todayISO(); const [tool, setTool] = useState('att'); const [ph, setPh] = useState(false);
   const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
+  const [meta, setMeta] = useState({ done: 0, topic: '', note: '' }); const [qs, setQs] = useState([{ q: '', r: {} }]); const [qi, setQi] = useState(0);
   useEffect(() => { let off = false; (async () => {
-    const s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); const st = {}, ev = {};
-    if (s) { (await db.attendance.where('sessionId').equals(s.id).toArray()).forEach((a) => { st[a.studentId] = a.status; }); (await db.evals.where('sessionId').equals(s.id).toArray()).forEach((e) => { (ev[e.studentId] = ev[e.studentId] || []).push({ t: e.type, label: e.label }); }); }
-    if (off) return; setStatus(st); setEvs(ev); setUndo(null); setSaved(!!s); })(); return () => { off = true; }; }, [classId, period]);
+    const s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); const st = {}, ev = {}; let m = { done: 0, topic: '', note: '' }; let q = [{ q: '', r: {} }];
+    if (s) { (await db.attendance.where('sessionId').equals(s.id).toArray()).forEach((a) => { st[a.studentId] = a.status; }); (await db.evals.where('sessionId').equals(s.id).toArray()).forEach((e) => { (ev[e.studentId] = ev[e.studentId] || []).push({ t: e.type, label: e.label }); });
+      m = { done: s.done || 0, topic: s.topic || '', note: s.note || '' }; const rows = await db.quick.where('sessionId').equals(s.id).toArray(); if (rows.length) q = rows.map((r) => ({ q: r.q, r: r.r })); }
+    if (off) return; setStatus(st); setEvs(ev); setMeta(m); setQs(q); setQi(0); setUndo(null); setSaved(!!s); })(); return () => { off = true; }; }, [classId, period]);
   const cur = sel != null && students.find((s) => s.id === sel) ? sel : (students[0] && students[0].id);
   const snap = (msg) => setUndo({ status, evs, msg });
   const cycle = (s) => { snap('تغيّرت حالة ' + short(s.name)); setStatus({ ...status, [s.id]: ((status[s.id] || 0) + 1) % 3 }); setSel(s.id); setSaved(false); };
@@ -199,40 +300,60 @@ function SessionRun({ classId, go, notify, settings }) {
     const list = (evs[cur] || []).slice(); const i = list.findIndex((e) => e.t === t && e.label === label); if (i >= 0) list.splice(i, 1); else list.push({ t, label });
     setEvs({ ...evs, [cur]: list }); setSaved(false);
   };
+  const good = (id) => { const list = (evs[id] || []).slice(); if (!list.some((e) => e.t === 'p' && e.label === pos[0])) list.push({ t: 'p', label: pos[0] }); setEvs({ ...evs, [id]: list }); setSaved(false); };
   const has = (t, label) => (evs[cur] || []).some((e) => e.t === t && e.label === label);
   const count = (v) => students.filter((s) => (status[s.id] || 0) === v).length;
+  const upMeta = (o) => { setMeta({ ...meta, ...o }); setSaved(false); };
+  const setQsS = (v) => { setQs(v); setSaved(false); };
   async function save() {
-    await db.transaction('rw', db.sessions, db.attendance, db.evals, async () => {
-      let s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); let id;
-      if (s) { id = s.id; await db.attendance.where('sessionId').equals(id).delete(); await db.evals.where('sessionId').equals(id).delete(); } else id = await db.sessions.add({ classId, date, period });
+    await db.transaction('rw', db.sessions, db.attendance, db.evals, db.quick, async () => {
+      let s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); let id; const extra = { done: meta.done, topic: meta.topic.trim(), note: meta.note.trim() };
+      if (s) { id = s.id; await db.sessions.update(id, extra); await db.attendance.where('sessionId').equals(id).delete(); await db.evals.where('sessionId').equals(id).delete(); await db.quick.where('sessionId').equals(id).delete(); } else id = await db.sessions.add({ classId, date, period, ...extra });
       await db.attendance.bulkAdd(students.map((st) => ({ sessionId: id, studentId: st.id, status: status[st.id] || 0 })));
       const rows = []; Object.keys(evs).forEach((sid) => evs[sid].forEach((e) => rows.push({ studentId: +sid, sessionId: id, date, type: e.t, label: e.label }))); if (rows.length) await db.evals.bulkAdd(rows);
+      const qr = qs.filter((x) => x.q.trim() || Object.keys(x.r).length).map((x) => ({ sessionId: id, classId, date, q: x.q.trim(), r: x.r })); if (qr.length) await db.quick.bulkAdd(qr);
     }); setSaved(true); setUndo(null); notify('تم حفظ الحصة');
   }
   async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
   const selSt = students.find((s) => s.id === cur);
+  const DONE = [[1, 'نُفِّذ كاملًا'], [2, 'نُفِّذ جزئيًا'], [3, 'لم يُنفَّذ']];
+  const np = Object.values(evs).reduce((a, l) => a + l.filter((e) => e.t === 'p').length, 0), nn = Object.values(evs).reduce((a, l) => a + l.filter((e) => e.t === 'n').length, 0);
   return <>
-    <Top title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('today')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}>
+    <Top compact title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('session')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}>
       {students.length > 0 && <div role="status" class="hcount"><div class="g"><b>{count(0)}</b><span>حاضر</span></div><div class="r"><b>{count(1)}</b><span>غائب</span></div><div class="a"><b>{count(2)}</b><span>متأخر</span></div></div>}</Top>
+    <div class="tools" role="tablist" aria-label="أدوات الحصة">{TOOLS.map(([k, l, d]) => <button key={k} role="tab" aria-selected={tool === k} class={'press' + (tool === k ? ' on' : '')} onClick={() => setTool(k)}><Icon d={d} size={22} /><span>{l}</span></button>)}</div>
     <div class="body">
       {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
-        <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>
-        <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const np = e.filter((x) => x.t === 'p').length, nn = e.length - np;
-          return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => cycle(s)}>
-            <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
-            {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{np}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{nn}</span></span>}
-            <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
-        <section class="card" aria-label="التقييم السلوكي"><div style="font-size:15px;font-weight:800">تقييم {selSt ? short(selSt.name) : ''}: اضغط لاختيار ما ينطبق</div>
-          <div style="font-size:13px;font-weight:800;color:var(--ma-f)">إيجابي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{pos.map((l) => <button key={l} class={'tag press p' + (has('p', l) ? ' on' : '')} aria-pressed={has('p', l)} onClick={() => toggle('p', l)}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
-          <div style="font-size:13px;font-weight:800;color:var(--re-f)">سلبي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{neg.map((l) => <button key={l} class={'tag press n' + (has('n', l) ? ' on' : '')} aria-pressed={has('n', l)} onClick={() => toggle('n', l)}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
-          <button class="btn alt sm press" onClick={() => setAdd(true)}>إضافة تقييم جديد إلى القائمة</button></section></>}
+        {tool === 'att' && <>
+          <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>
+          <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const pp = e.filter((x) => x.t === 'p').length, qn = e.length - pp;
+            return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => cycle(s)}>
+              <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
+              {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{pp}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{qn}</span></span>}
+              <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
+          <section class="card" aria-label="رصد المشاركة"><div style="font-size:15px;font-weight:800">رصد {selSt ? short(selSt.name) : ''}: اضغط لاختيار ما ينطبق</div>
+            <div style="font-size:13px;font-weight:800;color:var(--ma-f)">إيجابي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{pos.map((l) => <button key={l} class={'tag press p' + (has('p', l) ? ' on' : '')} aria-pressed={has('p', l)} onClick={() => toggle('p', l)}><b aria-hidden="true" style="font-size:18px">+</b>{l}</button>)}</div>
+            <div style="font-size:13px;font-weight:800;color:var(--re-f)">سلبي</div><div style="display:flex;gap:6px;flex-wrap:wrap">{neg.map((l) => <button key={l} class={'tag press n' + (has('n', l) ? ' on' : '')} aria-pressed={has('n', l)} onClick={() => toggle('n', l)}><b aria-hidden="true" style="font-size:18px">−</b>{l}</button>)}</div>
+            <button class="btn alt sm press" onClick={() => setAdd(true)}>إضافة تقييم جديد إلى القائمة</button></section></>}
+        {tool === 'tmr' && <Timer key={JSON.stringify(phases)} phases={phases} onEdit={() => setPh(true)} />}
+        {tool === 'pick' && <Pick classId={classId} students={students} status={status} good={good} />}
+        {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
+        {tool === 'end' && <section class="card" aria-label="ختام الحصة">
+          <h2 class="h2">كيف سارت الحصة؟</h2>
+          <div class="seg" role="group" aria-label="تنفيذ الدرس">{DONE.map(([v, l]) => <button key={v} aria-pressed={meta.done === v} onClick={() => upMeta({ done: meta.done === v ? 0 : v })}>{l}</button>)}</div>
+          <label class="field"><input aria-label="عنوان الدرس" placeholder="عنوان الدرس (اختياري)" value={meta.topic} onInput={(e) => upMeta({ topic: e.target.value })} /></label>
+          <label class="field" style="align-items:flex-start;padding:10px 16px"><textarea class="ta" aria-label="ملاحظة عن الحصة" rows="3" placeholder="ملاحظة سريعة عن الحصة (اختياري)" value={meta.note} onInput={(e) => upMeta({ note: e.target.value })} /></label>
+          <div class="sumrow"><span>حاضر {count(0)} · غائب {count(1)} · متأخر {count(2)}</span><span>مشاركات +{np} · −{nn}</span></div>
+        </section>}
+      </>}
     </div>
     <div style="padding:4px 20px 10px;display:flex;flex-direction:column;gap:8px">
       {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); }}>تراجع</button></div>}
-      <button class="btn press" onClick={save} disabled={students.length === 0}><Icon d={P.check} size={22} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
+      <button class="btn sm press" onClick={save} disabled={students.length === 0}><Icon d={P.check} size={20} sw={2.6} /><span>{saved ? 'محفوظة. اضغط للحفظ مجددًا' : 'حفظ الحصة'}</span></button></div>
     {add && <Sheet onClose={() => setAdd(false)}><h2 class="h2">تقييم جديد</h2><label class="field"><input aria-label="نص التقييم" placeholder="مثال: أنجز المهمة قبل زملائه" value={nl} onInput={(e) => setNl(e.target.value)} /></label>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={nt === 'p'} onClick={() => setNt('p')}>+ إيجابي</button><button aria-pressed={nt === 'n'} onClick={() => setNt('n')}>− سلبي</button></div>
       <button class="btn press" onClick={addLabel}>إضافة</button></Sheet>}
+    {ph && <PhasesSheet phases={phases} close={() => setPh(false)} />}
   </>;
 }
 
@@ -404,7 +525,7 @@ export function App() {
   const settings = Object.fromEntries(settingsRows.map((s) => [s.key, s.value]));
   const applyTheme = (k) => { const dark = k === 'dark' || (k !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; };
   useEffect(() => { applyTheme(settings.theme || 'auto'); }, [settings.theme]);
-  useEffect(() => { if (rows && !booted.current) { booted.current = true; if (settings.skipWelcome) setR({ n: 'today' }); } }, [rows]);
+  useEffect(() => { if (rows && !booted.current) { booted.current = true; if (settings.skipWelcome) setR({ n: 'session' }); } }, [rows]);
   useEffect(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }, []);
   const go = (n, p = {}) => setR({ n, ...p });
   const notify = (m) => { setToast(m); clearTimeout(notify.t); notify.t = setTimeout(() => setToast(''), 2600); };
