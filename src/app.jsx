@@ -3,6 +3,10 @@ import { liveQuery } from 'dexie';
 import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
 import { parsePlanXlsx, parsePlanPdf, planStats, dueOf } from './plan.js';
+// Class labels are read right to left (grade on the right, section on the left): RLM marks around the separator.
+// Display only: stored names stay plain ("9/2") so matching and import keep working.
+const clsLbl = (t) => String(t == null ? '' : t).replace(/(\d+)\s*([\/\-_])\s*(\d+)/g, '$1\u200F$2\u200F$3');
+const unLbl = (t) => String(t).replace(/\u200F/g, '');
 const byName = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true });
 import { parseTimetableXlsx, gridFromWords, ocrCells, resolveCells, matchClass, classKey } from './ttimport.js';
 import { Welcome, About } from './welcome.jsx';
@@ -131,10 +135,10 @@ function Today({ go, settings, notify }) {
       {classes.length > 0 && <PlanAlert go={go} settings={settings} classes={classes} />}
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
         : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
-          <div class="cgrid">{classes.slice().map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span>{c.last != null ? <span class="clast">حضور آخر حصة {c.last}%</span> : <span class="clast ph" aria-hidden="true">&nbsp;</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
+          <div class="cgrid">{classes.slice().map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{clsLbl(c.name)}</span><span class="cn">{cnt(c.n)}</span>{c.last != null ? <span class="clast">حضور آخر حصة {c.last}%</span> : <span class="clast ph" aria-hidden="true">&nbsp;</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
       <section class="sec"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
         {needs.length === 0 ? <div class="card"><span class="muted" style="margin:0">لا توجد مؤشرات بعد. تظهر هنا أسماء من تتكرر غيباتهم أو تقييماتهم السلبية حين تسجّل حصصًا.</span></div>
-          : needs.map((n) => <button key={n.st.id} class="card row-card press" onClick={() => go('student', { id: n.st.id })}><Avatar name={n.st.name} id={n.st.id} size={52} /><div class="grow"><div class="rn">{short(n.st.name)}</div><div class="muted">{n.cls}</div><div class="why">{n.why.map((w) => <span key={w} class="chip k-su">{w}</span>)}</div></div></button>)}</section>
+          : needs.map((n) => <button key={n.st.id} class="card row-card press" onClick={() => go('student', { id: n.st.id })}><Avatar name={n.st.name} id={n.st.id} size={52} /><div class="grow"><div class="rn">{short(n.st.name)}</div><div class="muted">{clsLbl(n.cls)}</div><div class="why">{n.why.map((w) => <span key={w} class="chip k-su">{w}</span>)}</div></div></button>)}</section>
     </div></>;
 }
 
@@ -175,19 +179,19 @@ function Classes({ go, notify }) {
       <div class="hero-act"><button class="btn acc press" onClick={() => fileRef.current.click()}><Icon d={P.down} size={22} sw={2.2} /><span>استيراد Excel</span></button><button class="btn ghost press" onClick={() => download(templateBlob(), 'نموذج-قائمة-طلاب.xlsx')}>نموذج Excel</button></div></Top>
     <div class="body">
       {classes.map((c) => <div key={c.id} class="card cls" style={'--cc:' + colOf(c.id)}>
-        <div class="row"><span class="badge" aria-hidden="true"><Icon d={P.users} size={28} /></span><div class="grow"><div style="font-size:24px;font-weight:800">{c.name}</div><div class="muted">{cnt(c.n)}</div></div>
+        <div class="row"><span class="badge" aria-hidden="true"><Icon d={P.users} size={28} /></span><div class="grow"><div style="font-size:24px;font-weight:800">{clsLbl(c.name)}</div><div class="muted">{cnt(c.n)}</div></div>
           {c.last != null && <Ring pct={c.last} color="var(--cc)" label="حضور آخر حصة" />}</div>
         <button class="btn acc sm press" onClick={() => go('session', { classId: c.id })}><Icon d={P.play} size={18} /> ابدأ حصة</button>
         {adding === c.id ? <div class="row"><label class="field grow" style="min-height:52px"><input aria-label="اسم الطالب" placeholder="اسم الطالب" value={nm} onInput={(e) => setNm(e.target.value)} /></label><button class="btn sm press" onClick={() => addStudent(c)}>إضافة</button></div>
-          : <div class="row"><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + c.name} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
+          : <div class="row"><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + clsLbl(c.name)} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
       </div>)}
       {classes.length === 0 && <p class="muted">لا شعب بعد. الملف يكفي أن يحوي عمودًا باسم «الاسم»، ويمكن إضافة عمود «الشعبة» لاستيراد عدة شعب معًا.</p>}
     </div>
     {preview && <Sheet onClose={() => setPreview(null)}><h2 class="h2">تأكيد الاستيراد</h2><p class="muted" style="margin:0">راجع الأسماء قبل الإضافة. يمكنك تعديل اسم الشعبة.</p>
-      {preview.map((c, i) => <div key={i} class="card"><label class="field" style="min-height:52px"><input aria-label="اسم الشعبة" value={c.name} onInput={(e) => { const p = preview.slice(); p[i] = { ...c, name: e.target.value }; setPreview(p); }} /></label>
+      {preview.map((c, i) => <div key={i} class="card"><label class="field" style="min-height:52px"><input aria-label="اسم الشعبة" value={clsLbl(c.name)} onInput={(e) => { const p = preview.slice(); p[i] = { ...c, name: unLbl(e.target.value) }; setPreview(p); }} /></label>
         <div class="muted">{cnt(c.students.length)}: {c.students.slice(0, 4).map(short).join('، ')}{c.students.length > 4 ? '…' : ''}</div></div>)}
       <button class="btn press" onClick={confirmImport}>تأكيد وإضافة</button><button class="btn alt sm press" onClick={() => setPreview(null)}>إلغاء</button></Sheet>}
-    {del && <Sheet onClose={() => setDel(null)}><h2 class="h2">حذف الشعبة {del.name}؟</h2><p class="muted" style="margin:0">سيُحذف طلابها وحضورهم وتقييماتهم من هذا الهاتف، ولا يمكن التراجع.</p>
+    {del && <Sheet onClose={() => setDel(null)}><h2 class="h2">حذف الشعبة {clsLbl(del.name)}؟</h2><p class="muted" style="margin:0">سيُحذف طلابها وحضورهم وتقييماتهم من هذا الهاتف، ولا يمكن التراجع.</p>
       <button class="btn press" style="background:var(--re-f);color:#fff" onClick={() => delClass(del)}>نعم، احذف</button><button class="btn alt sm press" onClick={() => setDel(null)}>إلغاء</button></Sheet>}
   </>;
 }
@@ -217,8 +221,8 @@ function buildICS(settings, classes, alertMin, until) {
     const first = new Date(); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() + ((d - first.getDay() + 7) % 7));
     const ds = first.getFullYear() + p2(first.getMonth() + 1) + p2(first.getDate()); const hm = (x) => x.replace(':', '') + '00';
     L.push('BEGIN:VEVENT', 'UID:muallim-' + d + '-' + pn + '-' + c.id + '@muallim', 'DTSTAMP:' + stamp, 'DTSTART;TZID=Asia/Muscat:' + ds + 'T' + hm(t.s), 'DTEND;TZID=Asia/Muscat:' + ds + 'T' + hm(t.e),
-      'RRULE:FREQ=WEEKLY;BYDAY=' + ICS_DAY[d] + ';UNTIL=' + un, fold('SUMMARY:' + esc('حصة ' + c.name + ' (الحصة ' + pn + ')')), fold('DESCRIPTION:' + esc('مرافق الحصة: شعبة ' + c.name)));
-    if (alertMin > 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold('DESCRIPTION:' + esc('حصة ' + c.name + ' بعد ' + alertMin + ' دقائق')), 'TRIGGER:-PT' + alertMin + 'M', 'END:VALARM');
+      'RRULE:FREQ=WEEKLY;BYDAY=' + ICS_DAY[d] + ';UNTIL=' + un, fold('SUMMARY:' + esc('حصة ' + clsLbl(c.name) + ' (الحصة ' + pn + ')')), fold('DESCRIPTION:' + esc('مرافق الحصة: شعبة ' + clsLbl(c.name))));
+    if (alertMin > 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold('DESCRIPTION:' + esc('حصة ' + clsLbl(c.name) + ' بعد ' + alertMin + ' دقائق')), 'TRIGGER:-PT' + alertMin + 'M', 'END:VALARM');
     L.push('END:VEVENT'); n++;
   });
   L.push('END:VCALENDAR'); return { text: L.join('\r\n') + '\r\n', n };
@@ -266,10 +270,10 @@ function TTGrid({ tt, classes, times, onSet, un = {}, today }) {
     <div class="ttr ttrh" role="row"><div class="ttd" role="columnheader" />{times.map((t, i) => <div key={i} class="ttc ttph" role="columnheader"><b>{i + 1}</b><span>{t.s}</span></div>)}</div>
     {DAYS.map((dn, d) => <div key={d} class={'ttr' + (today === d ? ' tt-today' : '')} role="row"><div class="ttd" role="rowheader">{dn}</div>
       {times.map((_, i) => { const n = i + 1, k = d + '-' + n, v = tt[k], o = v && byId[v]; const u = !o && un[k]; const col = o ? o.col : (u ? colOf(keyOf(u)) : null);
-        return <button key={n} role="cell" class={'ttc ttcell press' + (col ? ' on' : '')} style={col ? 'background:' + col + '26;border-color:' + col + ';border-inline-start:6px solid ' + col : ''} aria-label={dn + ' الحصة ' + n + (o ? ' ' + o.c.name : ' فارغة')} onClick={() => setPick({ d, n })}>{o ? shortName(o.c) : (u ? keyOf(u).replace('/', '-') : '')}</button>; })}</div>)}
+        return <button key={n} role="cell" class={'ttc ttcell press' + (col ? ' on' : '')} style={col ? 'background:' + col + '26;border-color:' + col + ';border-inline-start:6px solid ' + col : ''} aria-label={dn + ' الحصة ' + n + (o ? ' ' + clsLbl(o.c.name) : ' فارغة')} onClick={() => setPick({ d, n })}>{o ? clsLbl(shortName(o.c)) : (u ? clsLbl(keyOf(u)) : '')}</button>; })}</div>)}
   </div>
   {pick && <Sheet onClose={() => setPick(null)}><h2 class="h2">{DAYS[pick.d]} — الحصة {pick.n}</h2>
-    <div class="grid2">{classes.map((c) => <button key={c.id} class={'btn alt press' + (tt[pick.d + '-' + pick.n] === c.id ? ' sel' : '')} onClick={() => { onSet(pick.d, pick.n, c.id); setPick(null); }}>{c.name}</button>)}</div>
+    <div class="grid2">{classes.map((c) => <button key={c.id} class={'btn alt press' + (tt[pick.d + '-' + pick.n] === c.id ? ' sel' : '')} onClick={() => { onSet(pick.d, pick.n, c.id); setPick(null); }}>{clsLbl(c.name)}</button>)}</div>
     <button class="btn alt press" onClick={() => { onSet(pick.d, pick.n, null); setPick(null); }}>إفراغ الحصة</button></Sheet>}</>;
 }
 function TTImport({ res, classes, close, notify }) {
@@ -282,7 +286,7 @@ function TTImport({ res, classes, close, notify }) {
     await setSetting('timetable', d); notify('طُبّق الجدول (' + Object.keys(d).length + ' حصة)' + (names.length ? '، وأُنشئت ' + names.length + ' شعبة جديدة' : '')); close();
   }
   return <Sheet onClose={close}><h2 class="h2">مراجعة الجدول المستورد</h2>
-    <div class="muted" style="margin:0">قُرئت {total} حصة. {names.length > 0 ? 'الشعب التي لا تطابق شعبك (' + names.join('، ') + ') ستُنشأ تلقائيًا عند التطبيق، ويمكنك تعديل أي خانة بالضغط عليها.' : 'اضغط أي خانة لتعديلها.'}</div>
+    <div class="muted" style="margin:0">قُرئت {total} حصة. {names.length > 0 ? 'الشعب التي لا تطابق شعبك (' + names.map(clsLbl).join('، ') + ') ستُنشأ تلقائيًا عند التطبيق، ويمكنك تعديل أي خانة بالضغط عليها.' : 'اضغط أي خانة لتعديلها.'}</div>
     {res.note && <div class="card" style="padding:10px;font-size:14px">{res.note}</div>}
     <TTGrid tt={draft} classes={cl} times={times} un={un} onSet={(d, n, v) => { const t = { ...draft }; if (v) t[d + '-' + n] = +v; else delete t[d + '-' + n]; setDraft(t); }} />
     <div class="muted" style="margin:0;font-size:13px">التطبيق يحلّ محل جدولك الحالي بالكامل.</div>
@@ -304,9 +308,9 @@ function PlanAlert({ go, settings, classes }) {
   if (!rows.length) return <section class="sec"><button class="card row-card press" onClick={() => go('plan')}><div class="grow"><div class="rn">خطة الدروس</div><div class="muted">استورد خطتك لتتابع التقدّم وتصلك تنبيهات التأخر</div></div></button></section>;
   const late = rows.filter((x) => x.st.late.length);
   return <section class="sec"><div class="row"><div class="grow"><h2 class="h2">خطة الدروس</h2></div><button class="btn alt sm press" onClick={() => go('plan')}>فتح الخطة</button></div>
-    {late.map(({ c, st }) => <button key={c.id} role="alert" class="card press" style="background:var(--re-b);color:var(--re-f);text-align:start" onClick={() => go('plan', { classId: c.id })}><b>⚠ {c.name}: متأخر {st.late.length} {st.late.length > 2 ? 'دروس' : st.late.length === 2 ? 'درسان' : 'درس'}</b><span style="font-size:14px">أقدمها: {st.late[0].title}</span></button>)}
+    {late.map(({ c, st }) => <button key={c.id} role="alert" class="card press" style="background:var(--re-b);color:var(--re-f);text-align:start" onClick={() => go('plan', { classId: c.id })}><b>⚠ {clsLbl(c.name)}: متأخر {st.late.length} {st.late.length > 2 ? 'دروس' : st.late.length === 2 ? 'درسان' : 'درس'}</b><span style="font-size:14px">أقدمها: {st.late[0].title}</span></button>)}
     {late.length === 0 && <div class="card"><span class="muted" style="margin:0">لا تأخر في خطتك حتى اليوم 👍</span></div>}
-    <div class="pchips">{rows.map(({ c, st }) => <button key={c.id} class="pchip press" onClick={() => go('plan', { classId: c.id })} aria-label={c.name + ': أُنجز ' + st.done + ' من ' + st.total}><span class="pn">{c.name}</span><span class="pb"><i style={'width:' + Math.round(st.done / st.total * 100) + '%'} /></span><span class="pc"><bdi>{st.done}</bdi> من <bdi>{st.total}</bdi></span></button>)}</div></section>;
+    <div class="pchips">{rows.map(({ c, st }) => <button key={c.id} class="pchip press" onClick={() => go('plan', { classId: c.id })} aria-label={clsLbl(c.name) + ': أُنجز ' + st.done + ' من ' + st.total}><span class="pn">{clsLbl(c.name)}</span><span class="pb"><i style={'width:' + Math.round(st.done / st.total * 100) + '%'} /></span><span class="pc"><bdi>{st.done}</bdi> من <bdi>{st.total}</bdi></span></button>)}</div></section>;
 }
 function PlanScreen({ go, notify, settings, classId }) {
   const classes = useClasses(); const plans = settings.plans || {}; const [cid, setCid] = useState(classId || null); const id = cid || (classes[0] && classes[0].id);
@@ -320,7 +324,7 @@ function PlanScreen({ go, notify, settings, classId }) {
   const usesWeek = plan.lessons.some((l) => l.week && !l.date);
   return <><Top title="خطة الدروس" sub="تقدّمك في المنهج" back={() => go('today')} />
     <div class="body">
-      <label class="row" style="gap:10px"><span class="grow" style="font-weight:800">الشعبة</span><select aria-label="الشعبة" value={String(id)} onChange={(e) => setCid(+e.target.value)}>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label class="row" style="gap:10px"><span class="grow" style="font-weight:800">الشعبة</span><select aria-label="الشعبة" value={String(id)} onChange={(e) => setCid(+e.target.value)}>{classes.map((c) => <option key={c.id} value={c.id}>{clsLbl(c.name)}</option>)}</select></label>
       <input ref={xl} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => onFile(e, false)} /><input ref={pf} type="file" accept="application/pdf" hidden onChange={(e) => onFile(e, true)} />
       <div style="display:flex;gap:8px"><button class="btn alt sm press grow" disabled={busy} onClick={() => xl.current.click()}><Icon d={P.down} size={20} /><span>استيراد من Excel</span></button><button class="btn alt sm press grow" disabled={busy} onClick={() => pf.current.click()}><Icon d={P.down} size={20} /><span>{busy ? 'جارٍ القراءة…' : 'استيراد من PDF'}</span></button></div>
       {plan.lessons.length > 0 && <section class="card" style="gap:6px"><div style="font-weight:800">{st.done} من {st.total} نُفِّذ</div><div class="pickbar" aria-hidden="true"><i style={'width:' + Math.round(100 * st.done / Math.max(1, st.total)) + '%'} /></div>
@@ -347,7 +351,7 @@ function PlanImport({ rows, classes, plans, cur, close, notify }) {
     <div class="muted" style="margin:0">{rs.length} درسًا. احذف ما لا يلزم بالضغط على ×. ما نُفِّذ سابقًا من الدروس نفسها يبقى منفّذًا.</div>
     <div style="max-height:34vh;overflow:auto;display:flex;flex-direction:column;gap:4px">{rs.map((r, i) => <div key={i} class="row" style="gap:8px;font-size:14px"><span class="grow">{r.title}{r.week && !r.date ? ' · أسبوع ' + r.week : ''}{r.date ? ' · ' + r.date : ''}{r.tool ? ' · ' + r.tool : ''}</span><button class="iconbtn press" aria-label="حذف" onClick={() => setRs(rs.filter((_, j) => j !== i))}>×</button></div>)}</div>
     {hasWeek && <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">بداية الأسبوع 1</span><input type="date" aria-label="بداية الأسبوع الأول" value={ts} onInput={(e) => setTs(e.target.value)} /></label>}
-    <div style="font-weight:800">تطبيق على الشعب</div><div style="display:flex;gap:6px;flex-wrap:wrap">{classes.map((c) => <button key={c.id} class={'tag press' + (sel.includes(c.id) ? ' on p' : '')} aria-pressed={sel.includes(c.id)} onClick={() => setSel(sel.includes(c.id) ? sel.filter((x) => x !== c.id) : [...sel, c.id])}>{c.name}</button>)}</div>
+    <div style="font-weight:800">تطبيق على الشعب</div><div style="display:flex;gap:6px;flex-wrap:wrap">{classes.map((c) => <button key={c.id} class={'tag press' + (sel.includes(c.id) ? ' on p' : '')} aria-pressed={sel.includes(c.id)} onClick={() => setSel(sel.includes(c.id) ? sel.filter((x) => x !== c.id) : [...sel, c.id])}>{clsLbl(c.name)}</button>)}</div>
     <button class="btn press" disabled={!rs.length || !sel.length} onClick={apply}>اعتماد الخطة</button></Sheet>;
 }
 function TodayPlan({ go, settings, classes }) {
@@ -358,20 +362,37 @@ function TodayPlan({ go, settings, classes }) {
   const lbl = (l, i) => { const k = st(l); if (k === 'done') return 'انتهت'; if (k === 'now') return 'جارية الآن'; const d = mins(l); return i === nextIdx ? 'تبدأ بعد ' + (d >= 60 ? Math.floor(d / 60) + ' س و' + (d % 60) + ' د' : d + ' دقيقة') : 'تبدأ ' + l.s; };
   const soon = nextIdx >= 0 && st(lessons[nextIdx]) === 'next' && mins(lessons[nextIdx]) <= Math.max(am, 5);
   return <section class="sec"><div class="row"><div class="grow"><h2 class="h2">حصص اليوم</h2><div class="muted">من جدولك الدراسي</div></div><button class="btn alt sm press" onClick={() => go('timetable')}>الجدول</button></div>
-    {soon && <div class="card" role="alert" style="background:var(--okb,var(--selbg));font-weight:800">⏰ حصة {lessons[nextIdx].c.name} تبدأ بعد {mins(lessons[nextIdx])} دقيقة</div>}
+    {soon && <div class="card" role="alert" style="background:var(--okb,var(--selbg));font-weight:800">⏰ حصة {clsLbl(lessons[nextIdx].c.name)} تبدأ بعد {mins(lessons[nextIdx])} دقيقة</div>}
     {lessons.length === 0 ? <div class="card"><span class="muted" style="margin:0">{new Date().getDay() > 4 ? 'اليوم إجازة.' : 'لم تضف حصصًا لهذا اليوم بعد.'}</span><button class="btn alt sm press" onClick={() => go('timetable')}>ضبط الجدول الدراسي</button></div>
       : lessons.map((l, i) => { const k = st(l); return <button key={l.n} class="card row-card press" style={k === 'done' ? 'opacity:.55' : k === 'now' ? 'outline:2px solid var(--acc,var(--pr))' : ''} onClick={() => go('session', { classId: l.c.id, period: l.n })}>
-        <div class="grow"><div class="rn">{l.c.name} · الحصة {l.n}</div><div class="muted">{l.s} – {l.e}</div></div><span class={'chip ' + (k === 'now' ? 'k-ma' : k === 'next' && i === nextIdx ? 'k-en' : 'k-su')}>{lbl(l, i)}</span></button>; })}
+        <div class="grow"><div class="rn">{clsLbl(l.c.name)} · الحصة {l.n}</div><div class="muted">{l.s} – {l.e}</div></div><span class={'chip ' + (k === 'now' ? 'k-ma' : k === 'next' && i === nextIdx ? 'k-en' : 'k-su')}>{lbl(l, i)}</span></button>; })}
   </section>;
 }
 
 function Session({ classId, period, go, notify, settings }) {
+  const [gp, setGp] = useState(null);
+  useEffect(() => { setGp(null); if (!classId || period) return; let off = false; guessPeriod(classId, settings).then((n) => { if (!off) setGp({ classId, n }); }); return () => { off = true; }; }, [classId, period]);
   const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) c.n = await db.students.where('classId').equals(c.id).count(); return cs; }, [], []);
   if (!classId) return <>
     <Top title="الحصة" sub="اختر الشعبة" /><div class="body">
       {classes.length === 0 ? <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>
-        : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{c.name}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
-  return <SessionRun key={classId + '_' + (period || 1)} classId={classId} period0={period} go={go} notify={notify} settings={settings} />;
+        : <div class="cgrid">{classes.map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{clsLbl(c.name)}</span><span class="cn">{cnt(c.n)}</span><span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div>}</div></>;
+  const p0 = period || (gp && gp.classId === classId ? gp.n : null); if (!p0) return <Top compact title="" back={() => go('session')} />;
+  return <SessionRun key={classId + '_' + p0} classId={classId} period0={p0} go={go} notify={notify} settings={settings} />;
+}
+const inTime = (t, m) => t && m >= toMin(t.s) && m < toMin(t.e);
+// which period is this class in now? timetable first; without one: the clock, then today's last recorded period
+async function guessPeriod(classId, settings) {
+  const now = new Date(); const m = now.getHours() * 60 + now.getMinutes(); const times = settings.periodTimes || DEF_TIMES; const tt = settings.timetable || {};
+  const ls = times.map((t, i) => ({ n: i + 1, ...t })).filter((t) => tt[now.getDay() + '-' + t.n] === classId);
+  if (ls.length) {
+    const cur = ls.find((t) => inTime(t, m)); if (cur) return cur.n;
+    const nx = ls.find((t) => toMin(t.s) > m); const past = ls.filter((t) => toMin(t.e) <= m).pop();
+    return nx && (!past || toMin(nx.s) - m <= 10) ? nx.n : past.n;
+  }
+  const k = times.findIndex((t) => inTime(t, m)); if (k >= 0 && now.getDay() <= 4) return k + 1;
+  const ss = await db.sessions.where('classId').equals(classId).toArray(); const td = ss.filter((x) => x.date === todayISO()).map((x) => x.period);
+  return td.length ? Math.max(...td) : 1;
 }
 const TOOLS = [['att', 'الحضور', P.check], ['tmr', 'المؤقّت', P.clock], ['pick', 'اختيار', P.shuf], ['grp', 'مجموعات', P.users], ['end', 'الختام', P.flag]];
 const vib = () => { try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {} };
@@ -387,14 +408,26 @@ function LessonBar({ classId, settings, upMeta, notify }) {
   return <div class={'lbar' + (l.done ? ' ok' : late ? ' late' : '')}><div class="grow"><div class="lk">{l.done ? '✓ نُفِّذ اليوم' : late ? '⚠ درس متأخر' : 'درس اليوم'}</div><div class="lt">{l.title}</div>{l.tool && <div class="lk">تقويم: {l.tool}</div>}</div>
     <button class="btn sm press" onClick={() => mark(!l.done)}>{l.done ? 'تراجع' : 'تم'}</button></div>;
 }
-function Timer({ phases, onEdit }) {
-  const [i, setI] = useState(0); const [rem, setRem] = useState(phases[0].m * 60); const [run, setRun] = useState(false); const [msg, setMsg] = useState('');
-  const end = useRef(0); const lock = useRef(null);
+// The timer is kept by its end time, so it goes on while another tool or screen is open.
+const tmrLoad = (id, sig) => { try { const o = JSON.parse(localStorage.getItem('mhTimer') || 'null'); return o && o.id === id && o.sig === sig ? o : null; } catch (e) { return null; } };
+const tmrSave = (o) => { try { localStorage.setItem('mhTimer', JSON.stringify(o)); } catch (e) {} };
+// moves a running timer to "now", passing over every phase that has ended
+function tmrAt(phases, i, end) {
+  let l = Math.ceil((end - Date.now()) / 1000);
+  while (l <= 0 && i < phases.length - 1) { i++; end += phases[i].m * 60000; l = Math.ceil((end - Date.now()) / 1000); }
+  return { i, end, rem: Math.max(0, l), run: l > 0 };
+}
+function Timer({ phases, onEdit, id, hidden, notify }) {
+  const sig = JSON.stringify(phases);
+  const [init] = useState(() => { const o = tmrLoad(id, sig); return !o ? { i: 0, rem: phases[0].m * 60, run: false } : o.run ? tmrAt(phases, o.i, o.end) : o; });
+  const [i, setI] = useState(init.i); const [rem, setRem] = useState(init.rem); const [run, setRun] = useState(init.run); const [msg, setMsg] = useState('');
+  const end = useRef(init.end || 0); const lock = useRef(null); const hid = useRef(hidden); hid.current = hidden;
+  const keep = (o) => tmrSave({ id, sig, i, rem, run, end: end.current, ...o });
   useEffect(() => {
-    if (!run) return; end.current = Date.now() + rem * 1000;
+    if (!run) return;
     const t = setInterval(() => {
-      const l = Math.max(0, Math.ceil((end.current - Date.now()) / 1000)); setRem(l);
-      if (l <= 0) { vib(); if (i < phases.length - 1) { setMsg('انتهت مرحلة ' + phases[i].n + '. بدأت مرحلة ' + phases[i + 1].n); setRem(phases[i + 1].m * 60); setI(i + 1); } else { setRun(false); setMsg('انتهى وقت الحصة'); } }
+      const n = tmrAt(phases, i, end.current); end.current = n.end; setRem(n.rem);
+      if (n.i !== i || !n.run) { vib(); const m = n.run ? 'انتهت مرحلة ' + phases[n.i - 1].n + '. بدأت مرحلة ' + phases[n.i].n : 'انتهى وقت الحصة'; setMsg(m); if (hid.current) notify(m); setI(n.i); setRun(n.run); tmrSave({ id, sig, ...n }); }
     }, 250);
     return () => clearInterval(t);
   }, [run, i]);
@@ -404,18 +437,19 @@ function Timer({ phases, onEdit }) {
   }, [run]);
   const ph = phases[i]; const total = ph.m * 60; const col = COL[i % COL.length];
   const r = 96, c = 2 * Math.PI * r;
-  const goTo = (k) => { setI(k); setRem(phases[k].m * 60); setMsg(''); };
-  const reset = () => { setRun(false); goTo(0); };
+  const goTo = (k, r = run) => { const x = phases[k].m * 60; end.current = Date.now() + x * 1000; setI(k); setRem(x); setRun(r); setMsg(''); keep({ i: k, rem: x, run: r, end: end.current }); };
+  const reset = () => goTo(0, false);
+  const toggle = () => { if (!run && rem <= 0) { goTo(0, true); return; } setMsg(''); end.current = Date.now() + rem * 1000; setRun(!run); keep({ run: !run, end: end.current }); };
   const all = phases.reduce((a, p) => a + p.m, 0);
   return <section class="card tmr" aria-label="مؤقّت مراحل الحصة">
-    <div class="phases" role="group" aria-label="مراحل الحصة">{phases.map((p, k) => <button key={k} class={'phase press' + (k === i ? ' on' : '') + (k < i ? ' done' : '')} style={'--pc:' + COL[k % COL.length]} aria-pressed={k === i} onClick={() => { setRun(false); goTo(k); }}><span>{p.n}</span><b>{p.m} د</b></button>)}</div>
+    <div class="phases" role="group" aria-label="مراحل الحصة">{phases.map((p, k) => <button key={k} class={'phase press' + (k === i ? ' on' : '') + (k < i ? ' done' : '')} style={'--pc:' + COL[k % COL.length]} aria-pressed={k === i} onClick={() => goTo(k, false)}><span>{p.n}</span><b>{p.m} د</b></button>)}</div>
     <div class="tring" role="timer" aria-label={'المتبقي من مرحلة ' + ph.n + ' ' + mmss(rem)}>
       <svg viewBox="0 0 220 220" aria-hidden="true"><circle class="tk" cx="110" cy="110" r="106" fill="none" stroke-width="5" stroke-dasharray="1.5 9.6" /><circle cx="110" cy="110" r={r} fill="none" stroke="var(--ln)" stroke-width="14" /><circle cx="110" cy="110" r={r} fill="none" stroke={col} stroke-width="14" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - rem / total)} transform="rotate(-90 110 110)" style="transition:stroke-dashoffset 300ms linear" /></svg>
       <div class="tin"><span class="tph">{ph.n}</span><b class="ttime">{mmss(rem)}</b></div>
     </div>
     <div class="live" role="status" aria-live="polite">{msg}</div>
     <div class="tctl">
-      <button class="btn acc press grow" onClick={() => { setMsg(''); setRun(!run); }}><Icon d={run ? P.pause : P.play} size={22} /><span>{run ? 'إيقاف مؤقت' : rem < total || i > 0 ? 'متابعة' : 'ابدأ'}</span></button>
+      <button class="btn acc press grow" onClick={toggle}><Icon d={run ? P.pause : P.play} size={22} /><span>{run ? 'إيقاف مؤقت' : rem < total || i > 0 ? 'متابعة' : 'ابدأ'}</span></button>
       <button class="iconbtn press" style="width:56px;height:56px" aria-label="المرحلة التالية" disabled={i >= phases.length - 1} onClick={() => { goTo(i + 1); }}><Icon d={P.next} /></button>
       <button class="iconbtn press" style="width:56px;height:56px" aria-label="إعادة من البداية" onClick={reset}><Icon d={P.redo} /></button>
     </div>
@@ -564,13 +598,13 @@ function SessionRun({ classId, period0, go, notify, settings }) {
   const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
   const pos = settings.posLabels || DEF_POS, neg = settings.negLabels || DEF_NEG; const phases = settings.phases || DEF_PHASES;
   const [period, setPeriod] = useState(period0 || 1); const date = todayISO(); const [tool, setTool] = useState('att'); const [ph, setPh] = useState(false);
-  const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [dirty, setDirty] = useState(0); const touch = () => { setSaved(false); setDirty((d) => d + 1); }; const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
+  const [status, setStatus] = useState({}); const [evs, setEvs] = useState({}); const [sel, setSel] = useState(null); const [undo, setUndo] = useState(null); const [saved, setSaved] = useState(false); const [dirty, setDirty] = useState(0); const due = useRef(false); const saveRef = useRef(null); const perRef = useRef(period); perRef.current = period; const [ready, setReady] = useState(0); const touch = () => { due.current = true; setSaved(false); setDirty((d) => d + 1); }; const [add, setAdd] = useState(false); const [nl, setNl] = useState(''); const [nt, setNt] = useState('p');
   const [meta, setMeta] = useState({ done: 0, topic: '', note: '' }); const [qs, setQs] = useState([{ q: '', r: {} }]); const [qi, setQi] = useState(0);
   useEffect(() => { let off = false; (async () => {
     const s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); const st = {}, ev = {}; let m = { done: 0, topic: '', note: '' }; let q = [{ q: '', r: {} }];
     if (s) { (await db.attendance.where('sessionId').equals(s.id).toArray()).forEach((a) => { st[a.studentId] = a.status; }); (await db.evals.where('sessionId').equals(s.id).toArray()).forEach((e) => { (ev[e.studentId] = ev[e.studentId] || []).push({ t: e.type, label: e.label }); });
       m = { done: s.done || 0, topic: s.topic || '', note: s.note || '' }; const rows = await db.quick.where('sessionId').equals(s.id).toArray(); if (rows.length) q = rows.map((r) => ({ q: r.q, r: r.r })); }
-    if (off) return; setStatus(st); setEvs(ev); setMeta(m); setQs(q); setQi(0); setUndo(null); setSaved(!!s); })(); return () => { off = true; }; }, [classId, period]);
+    if (off) return; setStatus(st); setEvs(ev); setMeta(m); setQs(q); setQi(0); setUndo(null); setSaved(!!s); setReady(period); })(); return () => { off = true; }; }, [classId, period]);
   const cur = sel != null && students.find((s) => s.id === sel) ? sel : (students[0] && students[0].id);
   const snap = (msg) => setUndo({ status, evs, msg });
   const cycle = (s) => { snap('تغيّرت حالة ' + short(s.name)); setStatus({ ...status, [s.id]: ((status[s.id] || 0) + 1) % 3 }); setSel(s.id); touch(); };
@@ -590,16 +624,26 @@ function SessionRun({ classId, period0, go, notify, settings }) {
   const [auto, setAuto] = useState(0); const [delL, setDelL] = useState(false); const [mode, setMode] = useState('att'); const [actT, setActT] = useState('p'); const [selP, setSelP] = useState(null); const [selN, setSelN] = useState(null); const [pk, setPk] = useState(null); const silent = useRef(false);
   const actL = actT === 'p' ? { t: 'p', label: selP && pos.includes(selP) ? selP : pos[0] } : { t: 'n', label: selN && neg.includes(selN) ? selN : neg[0] };
   const rec = (id, t, label, src, replace) => { setEvs((prev) => { const list = (prev[id] || []).filter((e) => !(replace && e.src === src)); if (t) list.push({ t, label, src }); return { ...prev, [id]: list }; }); setAuto((a) => a + 1); };
-  useEffect(() => { if (!dirty) return; const t = setTimeout(() => save('silent'), 500); return () => clearTimeout(t); }, [dirty]);
+  useEffect(() => { if (!dirty) return; const t = setTimeout(() => { if (due.current) save('silent'); }, 500); return () => clearTimeout(t); }, [dirty]);
+  saveRef.current = save;
+  // never lose the last tap: save at once when the screen closes or the phone is locked
+  useEffect(() => { const flush = () => { if (due.current) saveRef.current('silent'); }; const hid = () => document.visibilityState === 'hidden' && flush();
+    document.addEventListener('visibilitychange', hid); window.addEventListener('pagehide', flush); return () => { document.removeEventListener('visibilitychange', hid); window.removeEventListener('pagehide', flush); flush(); }; }, []);
+  // a lesson where everybody came needs no tap: it is recorded by itself while the timetable says this class is in now
+  useEffect(() => { if (saved || ready !== period || !students.length) return;
+    const chk = () => { const n = new Date(); if ((settings.timetable || {})[n.getDay() + '-' + period] === classId && inTime((settings.periodTimes || DEF_TIMES)[period - 1], n.getHours() * 60 + n.getMinutes()) && !due.current) saveRef.current('silent'); };
+    chk(); const t = setInterval(chk, 15000); return () => clearInterval(t); }, [saved, ready, period, students.length, settings.timetable, settings.periodTimes]);
+  const changePeriod = async (n) => { if (due.current) await save('silent'); setPeriod(n); };
   useEffect(() => { if (auto) { const q = silent.current; silent.current = false; save(q ? 'silent' : true); } }, [auto]);
   async function save(quiet) {
+    due.current = false;
     await db.transaction('rw', db.sessions, db.attendance, db.evals, db.quick, async () => {
       let s = await db.sessions.where('[classId+date+period]').equals([classId, date, period]).first(); let id; const extra = { done: meta.done, topic: meta.topic.trim(), note: meta.note.trim() };
       if (s) { id = s.id; await db.sessions.update(id, extra); await db.attendance.where('sessionId').equals(id).delete(); await db.evals.where('sessionId').equals(id).delete(); await db.quick.where('sessionId').equals(id).delete(); } else id = await db.sessions.add({ classId, date, period, ...extra });
       await db.attendance.bulkAdd(students.map((st) => ({ sessionId: id, studentId: st.id, status: status[st.id] || 0 })));
       const rows = []; Object.keys(evs).forEach((sid) => evs[sid].forEach((e) => rows.push({ studentId: +sid, sessionId: id, date, type: e.t, label: e.label }))); if (rows.length) await db.evals.bulkAdd(rows);
       const qr = qs.filter((x) => x.q.trim() || Object.keys(x.r).length).map((x) => ({ sessionId: id, classId, date, q: x.q.trim(), r: x.r })); if (qr.length) await db.quick.bulkAdd(qr);
-    }); setSaved(true); if (quiet !== 'silent') setUndo(null); if (quiet !== 'silent') notify(quiet === true ? 'حُفظ في سجل الطالب' : 'تم حفظ الحصة');
+    }); if (perRef.current === period && !due.current) setSaved(true); if (quiet !== 'silent') setUndo(null); if (quiet !== 'silent') notify(quiet === true ? 'حُفظ في سجل الطالب' : 'تم حفظ الحصة');
   }
   async function delLabel(t, l) { await setSetting(t === 'p' ? 'posLabels' : 'negLabels', (t === 'p' ? pos : neg).filter((x) => x !== l)); }
   async function addLabel() { const t = nl.trim(); if (!t) return; await setSetting(nt === 'p' ? 'posLabels' : 'negLabels', [...(nt === 'p' ? pos : neg), t]); setNl(''); setAdd(false); }
@@ -607,7 +651,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
   const DONE = [[1, 'نُفِّذ كاملًا'], [2, 'نُفِّذ جزئيًا'], [3, 'لم يُنفَّذ']];
   const np = Object.values(evs).reduce((a, l) => a + l.filter((e) => e.t === 'p').length, 0), nn = Object.values(evs).reduce((a, l) => a + l.filter((e) => e.t === 'n').length, 0);
   return <>
-    <Top compact title={cls ? cls.name : ''} sub={dateLabel()} back={() => go('session')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => setPeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}>
+    <Top compact title={cls ? clsLbl(cls.name) : ''} sub={dateLabel()} back={() => go('session')} right={<label class="sub" style="display:flex;align-items:center;gap:6px;font-weight:700">الحصة<select value={period} onChange={(e) => changePeriod(+e.target.value)} aria-label="رقم الحصة">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}>
       {students.length > 0 && <div role="status" class="hcount"><div class="g"><b>{count(0)}</b><span>حاضر</span></div><div class="r"><b>{count(1)}</b><span>غائب</span></div><div class="a"><b>{count(2)}</b><span>متأخر</span></div></div>}</Top>
     <div class="tools" role="tablist" aria-label="أدوات الحصة">{TOOLS.map(([k, l, d]) => <button key={k} role="tab" aria-selected={tool === k} class={'press' + (tool === k ? ' on' : '')} onClick={() => setTool(k)}><Icon d={d} size={22} /><span>{l}</span></button>)}</div>
     <div class="body">
@@ -626,7 +670,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
               {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{pp}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{qn}</span></span>}
               <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
           </>}
-        {tool === 'tmr' && <Timer key={JSON.stringify(phases)} phases={phases} onEdit={() => setPh(true)} />}
+        <div style={tool === 'tmr' ? 'display:contents' : 'display:none'}><Timer key={period + JSON.stringify(phases)} id={classId + '|' + date + '|' + period} hidden={tool !== 'tmr'} notify={notify} phases={phases} onEdit={() => setPh(true)} /></div>
         {tool === 'pick' && <Pick classId={classId} students={students} status={status} rec={rec} />}
         {tool === 'grp' && <Groups key={classId} classId={classId} students={students} status={status} th={settings.th || DEF_TH} notify={notify} rec={rec} />}
         {tool === 'qa' && <Quick students={students} status={status} qs={qs} setQs={setQsS} qi={Math.min(qi, qs.length - 1)} setQi={setQi} />}
@@ -643,7 +687,8 @@ function SessionRun({ classId, period0, go, notify, settings }) {
     </div>
     <div style="padding:4px 20px 10px;display:flex;flex-direction:column;gap:8px">
       {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); touch(); }}>تراجع</button></div>}
-      {students.length > 0 && <div class="muted" role="status" style="margin:0;text-align:center;font-size:13px">{saved ? '✓ تُحفظ التغييرات تلقائيًا' : 'جارٍ الحفظ…'}</div>}</div>
+      {students.length > 0 && ready === period && (!saved && !due.current ? <div class="row" style="gap:10px"><span class="muted grow" role="status" style="margin:0;font-size:13px">لم تُسجَّل الحصة {period} بعد. تُسجَّل مع أول تغيير.</span><button class="btn alt sm press" onClick={() => save('silent')}>الكل حاضر</button></div>
+        : <div class="muted" role="status" style="margin:0;text-align:center;font-size:13px">{saved ? '✓ تُحفظ التغييرات تلقائيًا' : 'جارٍ الحفظ…'}</div>)}</div>
     {delL && <Sheet onClose={() => setDelL(false)}><h2 class="h2">حذف تقييم من القائمة</h2><div class="muted" style="margin:0">اضغط على التقييم لحذفه. ما سُجّل سابقًا للطلاب يبقى في سجلاتهم.</div>
       {[['p', pos, 'إيجابي'], ['n', neg, 'سلبي']].map(([t, arr, h]) => <div key={t}><div style={'font-size:13px;font-weight:800;margin:6px 0;color:var(--' + (t === 'p' ? 'ma' : 're') + '-f)'}>{h}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{arr.length === 0 && <span class="muted" style="margin:0">لا توجد تقييمات</span>}{arr.map((l) => <button key={l} class={'tag press ' + t} aria-label={'حذف ' + l} onClick={() => delLabel(t, l)}><b aria-hidden="true" style="font-size:18px">×</b>{l}</button>)}</div></div>)}
       <button class="btn press" onClick={() => setDelL(false)}>تم</button></Sheet>}
@@ -665,7 +710,7 @@ function Search({ go }) {
   return <><Top title="بحث" sub="كل شعبك في مكان واحد" back={() => go('today')} />
     <div class="body"><label class="field" style="min-height:60px"><Icon d={P.search} size={24} sw={2.2} /><input autofocus aria-label="ابحث باسم الطالب" placeholder="اكتب حرفين من الاسم" value={q} onInput={(e) => setQ(e.target.value)} /></label>
       <div class="muted" style="font-weight:700">{nq ? 'النتائج: ' + rows.length : (all.length ? 'أول الطلاب في قوائمك' : 'لا طلاب بعد. استورد قائمة من تبويب «الصفوف».')}</div>
-      {rows.map((s) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={46} /><div class="grow"><div style="font-size:18px;font-weight:800">{s.name}</div><div class="muted">الشعبة {s.cls}</div></div></button>)}
+      {rows.map((s) => <button key={s.id} class="card press" onClick={() => go('student', { id: s.id })} style="flex-direction:row;align-items:center;text-align:start;padding:10px 14px"><Avatar name={s.name} id={s.id} size={46} /><div class="grow"><div style="font-size:18px;font-weight:800">{s.name}</div><div class="muted">الشعبة {clsLbl(s.cls)}</div></div></button>)}
       {nq && rows.length === 0 && <div class="card"><span class="muted">لا يوجد طالب بهذا الاسم.</span></div>}</div></>;
 }
 // a shareable PNG progress card for one student (parent-facing: factual and encouraging, no comparison with others)
@@ -675,7 +720,7 @@ async function studentCardPNG({ st, cls, att, evs, grades, cl, hw, sub, gender }
   const wrap = (t, px, py, sz, col, maxW, lh, w = 600) => { x.font = w + ' ' + sz + 'px ' + ff; const ws = t.split(' '); let line = ''; let y = py; ws.forEach((wd) => { const tt = line ? line + ' ' + wd : wd; if (x.measureText(tt).width > maxW && line) { T(line, px, y, sz, col, w); y += lh; line = wd; } else line = tt; }); if (line) { T(line, px, y, sz, col, w); y += lh; } return y; };
   const rr = (px, py, w, h, r, col) => { x.fillStyle = col; x.beginPath(); x.roundRect(px, py, w, h, r); x.fill(); };
   x.fillStyle = '#F4F6FB'; x.fillRect(0, 0, W, 2200); x.fillStyle = '#3B6CA8'; x.fillRect(0, 0, W, 230);
-  T(st.name, W - 60, 110, 58, '#fff'); T((f ? 'الطالبة' : 'الطالب') + ' · الشعبة ' + (cls ? cls.name : '') + ' · ' + new Date().toLocaleDateString('ar-OM-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }), W - 60, 175, 30, '#DCE6F5', 600);
+  T(st.name, W - 60, 110, 58, '#fff'); T((f ? 'الطالبة' : 'الطالب') + ' · الشعبة ' + (cls ? clsLbl(cls.name) : '') + ' · ' + new Date().toLocaleDateString('ar-OM-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }), W - 60, 175, 30, '#DCE6F5', 600);
   let y = 270; const tot = att.length; const n = (v) => att.filter((a) => a.status === v).length;
   // level
   rr(40, y, W - 80, 190, 28, '#fff'); const KC = { en: '#5B8DEF', ma: '#3DB985', su: '#E0A93B', re: '#E2705F' };
@@ -719,7 +764,7 @@ function Student({ id, go, notify, back }) {
   if (!d) return <><Top title="" back={() => go('search')} /><div class="body" /></>;
   const { st, cls, att, evs, th, grades, hw, sub, gender } = d; const cl = classify(grades.map((g) => g.p), th); const c = (v) => att.filter((a) => a.status === v).length;
   const np = evs.filter((e) => e.type === 'p').length, nn = evs.length - np;
-  return <><Top title={st.name} sub={'الشعبة ' + (cls ? cls.name : '')} back={() => go(back || 'search')} right={<Avatar name={st.name} id={st.id} size={56} />}>{cl && <div class="hlevel"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><b>{cl.mean}%</b></div>}</Top>
+  return <><Top title={st.name} sub={'الشعبة ' + (cls ? clsLbl(cls.name) : '')} back={() => go(back || 'search')} right={<Avatar name={st.name} id={st.id} size={56} />}>{cl && <div class="hlevel"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><b>{cl.mean}%</b></div>}</Top>
     <div class="body">
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{c(0)}</b><span>حاضر</span></div><div class="stat k-re"><b>{c(1)}</b><span>غائب</span></div><div class="stat k-su"><b>{c(2)}</b><span>متأخر</span></div></div>
       {cl ? <div class="card"><div class="row"><span class={'chip ' + KIND[cl.k][1]}>{KIND[cl.k][0]} · {TREND[cl.tr]}</span><span class="grow" /><b style="font-size:22px">{cl.mean}%</b></div>
@@ -736,7 +781,7 @@ function Student({ id, go, notify, back }) {
     {rep && <Sheet onClose={() => setRep(null)}><h2 class="h2">تقرير {short(st.name)}</h2>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={rep === 'teacher'} onClick={() => setRep('teacher')}>تقرير للمعلم</button><button aria-pressed={rep === 'parent'} onClick={() => setRep('parent')}>رسالة لولي الأمر</button></div>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={gender === 'm'} onClick={() => setSetting('gender', 'm')}>طالب</button><button aria-pressed={gender === 'f'} onClick={() => setSetting('gender', 'f')}>طالبة</button></div>
-      <textarea id="reptext" aria-label="نص التقرير" key={rep + gender} style="min-height:240px;border:2px solid var(--cb);border-radius:16px;background:var(--sf);padding:12px;font-size:16px;line-height:1.8;resize:vertical" defaultValue={buildReport(rep, st.name, gender, { att, evs, grades, hw, sub, cl, cls: cls ? cls.name : '' })} />
+      <textarea id="reptext" aria-label="نص التقرير" key={rep + gender} style="min-height:240px;border:2px solid var(--cb);border-radius:16px;background:var(--sf);padding:12px;font-size:16px;line-height:1.8;resize:vertical" defaultValue={buildReport(rep, st.name, gender, { att, evs, grades, hw, sub, cl, cls: cls ? clsLbl(cls.name) : '' })} />
       <div class="muted" style="font-size:13px">النص مولَّد من بياناتك المسجّلة فقط، وتستطيع تعديله قبل الإرسال.</div>
       <button class="btn alt press" onClick={async () => { const t = await getSetting('teacherName', ''); const b = await studentCardPNG({ st, cls, att, evs, grades, cl, hw, sub, gender }, t); await shareImage(b, 'بطاقة ' + st.name.replace(/[\\/]/g, '-') + '.png', notify); }}>بطاقة صورة لولي الأمر (واتساب)</button>
       <button class="btn press" onClick={async () => { const el = document.getElementById('reptext'); try { await navigator.clipboard.writeText(el.value); notify('نُسخ النص'); } catch (e) { el.select(); notify('حدّد النص وانسخه يدويًا'); } }}>نسخ النص</button>
@@ -748,7 +793,7 @@ function Student({ id, go, notify, back }) {
 /* ---------------- shared class picker ---------------- */
 function useClasses() { return useLive(() => db.classes.toArray(), [], []); }
 function ClassPick({ classes, value, onChange }) {
-  return <div class="cpick">{classes.map((c) => <button key={c.id} class="press" aria-pressed={value === c.id} onClick={() => onChange(c.id)}>{c.name}</button>)}</div>;
+  return <div class="cpick">{classes.map((c) => <button key={c.id} class="press" aria-pressed={value === c.id} onClick={() => onChange(c.id)}>{clsLbl(c.name)}</button>)}</div>;
 }
 function NoClass({ go }) { return <div class="card"><p class="muted" style="margin:0">أضف شعبة أولًا من تبويب «الصفوف».</p><button class="btn press" onClick={() => go('classes')}>الذهاب إلى الصفوف</button></div>; }
 
@@ -865,7 +910,7 @@ function ReportSheet({ rows, ass, by, cname, th, close, notify }) {
     const W = 1080, rowsN = per.length, H = 760 + rowsN * 64 + 80; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); const ff = getComputedStyle(document.body).fontFamily;
     x.direction = 'rtl'; x.textAlign = 'right'; x.fillStyle = '#F4F6FB'; x.fillRect(0, 0, W, H); x.fillStyle = '#3B6CA8'; x.fillRect(0, 0, W, 200);
     const T = (t, px, py, sz, col, w = 800, al = 'right') => { x.font = w + ' ' + sz + 'px ' + ff; x.fillStyle = col; x.textAlign = al; x.fillText(t, px, py); };
-    T('تقرير الشعبة ' + cname, W - 60, 100, 56, '#fff'); T(D + ' · ' + ranked.length + ' طالبًا مصنّفًا', W - 60, 160, 32, '#DCE6F5', 600);
+    T('تقرير الشعبة ' + clsLbl(cname), W - 60, 100, 56, '#fff'); T(D + ' · ' + ranked.length + ' طالبًا مصنّفًا', W - 60, 160, 32, '#DCE6F5', 600);
     const box = (i, label, val, col) => { const bw = 230, gx = 20, px = W - 60 - (i + 1) * bw - i * gx; x.fillStyle = '#fff'; x.beginPath(); x.roundRect(px, 240, bw, 170, 28); x.fill(); T(String(val), px + bw / 2, 330, 64, col, 800, 'center'); T(label, px + bw / 2, 385, 28, '#5A6475', 700, 'center'); };
     box(0, 'المتوسط', mean + '%', '#1F2A44'); box(1, 'نسبة الإتقان', mastery + '%', '#1B8A4B'); box(2, 'أعلى متوسط', hi ? hi.c.mean + '%' : '—', '#3B6CA8'); box(3, 'أدنى متوسط', lo ? lo.c.mean + '%' : '—', '#C0392B');
     T('توزيع المستويات', W - 60, 480, 38, '#1F2A44'); const lv = [['en', 'إثرائي', '#5B8DEF'], ['ma', 'متمكن', '#3DB985'], ['su', 'يحتاج دعمًا', '#E0A93B'], ['re', 'علاجي', '#E2705F']];
@@ -875,7 +920,7 @@ function ReportSheet({ rows, ass, by, cname, th, close, notify }) {
     T('مرافق الحصة', W / 2, H - 30, 24, '#8A93A6', 600, 'center');
     c.toBlob((b) => { if (b) { download(b, 'تقرير الشعبة ' + cname.replace(/[\\/]/g, '-') + '.png'); notify('نُزّلت صورة التقرير'); } }, 'image/png');
   }
-  return <Sheet onClose={close}><h2 class="h2">تقرير الشعبة {cname}</h2>
+  return <Sheet onClose={close}><h2 class="h2">تقرير الشعبة {clsLbl(cname)}</h2>
     {ranked.length === 0 ? <p class="muted">أدخل درجات أولًا ليظهر التقرير.</p> : <>
       <div class="lv4" style="grid-template-columns:repeat(2,1fr)"><div class="lv"><b>{mean}%</b><span>المتوسط</span></div><div class="lv"><b>{mastery}%</b><span>نسبة الإتقان (إثرائي + متمكن)</span></div>
         <div class="lv"><b>{hi ? hi.c.mean + '%' : '—'}</b><span>أعلى متوسط{hi ? ': ' + short(hi.s.name) : ''}</span></div><div class="lv"><b>{lo ? lo.c.mean + '%' : '—'}</b><span>أدنى متوسط{lo ? ': ' + short(lo.s.name) : ''}</span></div></div>
