@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { liveQuery } from 'dexie';
-import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll } from './db.js';
+import { db, DEF_PHASES, DEF_POS, DEF_NEG, DEF_TH, classify, KIND, TREND, getSetting, setSetting, todayISO, exportAll, importAll, wipeAll, TABLES } from './db.js';
 import { parseWorkbook, templateBlob, xlsxBlob, parseGrades, gradesTemplate } from './excel.js';
 import { parsePlanXlsx, parsePlanPdf, planStats, dueOf } from './plan.js';
 // Class labels are read right to left (grade on the right, section on the left): RLM marks around the separator.
@@ -136,6 +136,7 @@ function Today({ go, settings, notify }) {
       {classes.length === 0 ? <div class="card empty"><div class="mini-seats" aria-hidden="true"><i class="p" /><i class="p" /><i class="a" /><i class="p" /><i class="t" /></div><h2 class="h2">ابدأ بإضافة شعبتك</h2><p class="muted" style="margin:0">لا توجد بيانات بعد. استورد قائمة طلاب شعبة من ملف Excel، وتبقى القائمة على هذا الهاتف وحده.</p><button class="btn acc press" onClick={() => go('classes')}><Icon d={P.down} size={22} /><span>استيراد قائمة شعبة</span></button></div>
         : <section class="sec"><h2 class="h2">ابدأ حصة</h2>
           <div class="cgrid">{classes.slice().map((c) => <button key={c.id} class="ccard press" style={'--cc:' + colOf(c.id)} onClick={() => go('session', { classId: c.id })}><span class="cname">{clsLbl(c.name)}</span><span class="cn">{cnt(c.n)}</span>{c.last != null ? <span class="clast">حضور آخر حصة {c.last}%</span> : <span class="clast ph" aria-hidden="true">&nbsp;</span>}<span class="go" aria-hidden="true"><Icon d={P.play} size={18} /></span></button>)}</div></section>}
+      <TodayFollow go={go} />
       <section class="sec"><div><h2 class="h2">من يحتاجني اليوم؟</h2><div class="muted">من واقع ما سجّلته في حصصك</div></div>
         {needs.length === 0 ? <div class="card"><span class="muted" style="margin:0">لا توجد مؤشرات بعد. تظهر هنا أسماء من تتكرر غيباتهم أو تقييماتهم السلبية حين تسجّل حصصًا.</span></div>
           : needs.map((n) => <button key={n.st.id} class="card row-card press" onClick={() => go('student', { id: n.st.id })}><Avatar name={n.st.name} id={n.st.id} size={52} /><div class="grow"><div class="rn">{short(n.st.name)}</div><div class="muted">{clsLbl(n.cls)}</div><div class="why">{n.why.map((w) => <span key={w} class="chip k-su">{w}</span>)}</div></div></button>)}</section>
@@ -163,10 +164,10 @@ function Classes({ go, notify }) {
     setPreview(null); notify(added ? 'أُضيف ' + cnt(added) : 'لا أسماء جديدة، كلها موجودة');
   }
   async function delClass(c) {
-    await db.transaction('rw', db.classes, db.students, db.sessions, db.attendance, db.evals, db.assignments, db.submissions, db.assessments, db.scores, async () => {
+    await db.transaction('rw', TABLES.map((t) => db[t]), async () => {
       const sids = (await db.students.where('classId').equals(c.id).toArray()).map((s) => s.id);
       const ses = (await db.sessions.where('classId').equals(c.id).toArray()).map((s) => s.id);
-      await db.evals.where('studentId').anyOf(sids).delete(); await db.attendance.where('sessionId').anyOf(ses).delete();
+      await db.evals.where('studentId').anyOf(sids).delete(); await db.follow.where('studentId').anyOf(sids).delete(); await db.settings.delete('seats_' + c.id); await db.attendance.where('sessionId').anyOf(ses).delete();
       await db.sessions.where('classId').equals(c.id).delete();
       const as = (await db.assignments.where('classId').equals(c.id).toArray()).map((x) => x.id); const ms = (await db.assessments.where('classId').equals(c.id).toArray()).map((x) => x.id);
       await db.submissions.where('assignmentId').anyOf(as).delete(); await db.assignments.where('classId').equals(c.id).delete(); await db.scores.where('assessmentId').anyOf(ms).delete(); await db.assessments.where('classId').equals(c.id).delete(); await db.students.where('classId').equals(c.id).delete(); await db.classes.delete(c.id);
@@ -596,6 +597,97 @@ function Quick({ students, status, qs, setQs, qi, setQi }) {
   </section>;
 }
 
+/* ---------------- Follow-ups, last lesson, missing marks, seating ---------------- */
+const dayLbl = (iso) => new Date(iso + 'T00:00').toLocaleDateString('ar-OM-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
+const DONE_LBL = { 1: 'نُفِّذ كاملًا', 2: 'نُفِّذ جزئيًا', 3: 'لم يُنفَّذ' };
+const FCHIPS = ['أعد اختباره', 'تواصل مع ولي أمره', 'راجع دفتره', 'اسأله في الدرس الماضي'];
+const someNames = (a, n = 6) => a.slice(0, n).map((x) => short(x.name)).join('، ') + (a.length > n ? ' و' + (a.length - n) + ' غيرهم' : '');
+const doneFollow = (x) => db.follow.update(x.id, x.done ? { done: 0, doneDate: null } : { done: 1, doneDate: todayISO() });
+function FollowRow({ x, name, sub, onName }) {
+  return <div class={'fl' + (x.done ? ' dn' : '')}><button class="grow flt" disabled={!onName} onClick={onName}>{name && <b>{name}</b>}<span>{x.text}</span>{sub && <small>{sub}</small>}</button>
+    <button class="btn alt sm press" onClick={() => doneFollow(x)}>{x.done ? 'تراجع' : 'تم'}</button></div>;
+}
+function FollowSheet({ students, sid0, sess, close, notify }) {
+  const [sid, setSid] = useState(sid0); const [t, setT] = useState('');
+  const add = async () => { const v = t.trim(); if (!v || !sid) return; await db.follow.add({ studentId: sid, text: v, date: todayISO(), done: 0, sess: sess || null }); notify(sess ? 'ستظهر في الحصة التالية' : 'أُضيفت المتابعة'); close(); };
+  return <Sheet onClose={close}><h2 class="h2">متابعة جديدة</h2>
+    {students.length > 1 && <label class="row" style="gap:10px"><span style="font-weight:700">الطالب</span><select class="grow" style="min-width:0" aria-label="الطالب" value={String(sid)} onChange={(e) => setSid(+e.target.value)}>{students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
+    <label class="field"><input aria-label="نص المتابعة" placeholder="ماذا تريد أن تتذكر؟" value={t} onInput={(e) => setT(e.target.value)} /></label>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">{FCHIPS.map((c) => <button key={c} class="tag press" onClick={() => setT(c)}>{c}</button>)}</div>
+    <button class="btn press" disabled={!t.trim()} onClick={add}>إضافة</button></Sheet>;
+}
+function TodayFollow({ go }) {
+  const [all, setAll] = useState(false);
+  const rows = useLive(async () => { const td = todayISO(); const fs = (await db.follow.toArray()).filter((x) => !x.done || x.doneDate === td); const cl = Object.fromEntries((await db.classes.toArray()).map((c) => [c.id, c.name])); const out = [];
+    for (const x of fs) { const st = await db.students.get(x.studentId); if (st) out.push({ x, st, cls: cl[st.classId] }); } return out.sort((a, b) => (a.x.done || 0) - (b.x.done || 0) || a.x.id - b.x.id); }, [], []);
+  if (!rows.length) return null; const vis = all ? rows : rows.slice(0, 4);
+  return <section class="sec"><div><h2 class="h2">متابعات مفتوحة</h2><div class="muted">ما نويت أن تفعله ولم تضغط «تم» عليه</div></div>
+    <div class="card" style="gap:4px">{vis.map(({ x, st, cls }) => <FollowRow key={x.id} x={x} name={short(st.name)} sub={clsLbl(cls) + ' · ' + dayLbl(x.date)} onName={() => go('student', { id: st.id, back: 'today' })} />)}
+      {rows.length > vis.length && <button class="btn alt sm press" onClick={() => setAll(true)}>عرض الكل ({rows.length})</button>}</div></section>;
+}
+// students without a mark in an assessment that already has marks (exempted ones are left out)
+function missingOf(ass, students, by, ex) {
+  return ass.filter((a) => students.some((s) => by[s.id + '|' + a.id] != null)).map((a) => ({ a, miss: students.filter((s) => by[s.id + '|' + a.id] == null && !ex[a.id + '|' + s.id]), exm: students.filter((s) => by[s.id + '|' + a.id] == null && ex[a.id + '|' + s.id]) })).filter((x) => x.miss.length || x.exm.length);
+}
+function MissingSheet({ data, ex, close, notify }) {
+  const rows = missingOf(data.ass, data.students, data.by, ex); const set = (a, s, v) => { const n = { ...ex }; if (v) n[a.id + '|' + s.id] = 1; else delete n[a.id + '|' + s.id]; return setSetting('exempt', n); };
+  const text = rows.filter((r) => r.miss.length).map((r) => r.a.title + ':\n' + r.miss.map((s) => '- ' + s.name).join('\n')).join('\n\n');
+  return <Sheet onClose={close}><h2 class="h2">من لم يختبر</h2>
+    {rows.length === 0 ? <p class="muted" style="margin:0">لكل طالب درجة في كل تقويم أدخلت درجاته.</p> : <>
+      <div class="muted" style="margin:0">طلاب بلا درجة في تقويم أُدخلت درجاته. يذكّرك التطبيق بهم في الحصة، و«لا يلزمه» يوقف التذكير بالطالب.</div>
+      {rows.map(({ a, miss, exm }) => <div key={a.id} class="card" style="gap:4px;padding:12px"><b>{a.title} · {miss.length}</b>
+        {miss.map((s) => <div key={s.id} class="fl"><span class="grow" style="font-weight:700">{s.name}</span><button class="btn alt sm press" onClick={() => set(a, s, 1)}>لا يلزمه</button></div>)}
+        {exm.map((s) => <div key={s.id} class="fl dn"><span class="grow">{s.name}</span><button class="btn alt sm press" onClick={() => set(a, s, 0)}>تراجع</button></div>)}</div>)}
+      {text && <button class="btn press" onClick={async () => { try { await navigator.clipboard.writeText(text); notify('نُسخت القائمة'); } catch (e) { notify('تعذّر النسخ'); } }}>نسخ القائمة</button>}</>}</Sheet>;
+}
+// shown above the attendance grid: where the last lesson stopped, follow-ups that are due, and who still has no mark
+function BeforeCard({ classId, date, period, students, status, ex }) {
+  const [open, setOpen] = useState(true); const key = date + '|' + p2(period);
+  const last = useLive(async () => { const ss = (await db.sessions.where('classId').equals(classId).toArray()).map((s) => ({ ...s, k: s.date + '|' + p2(s.period) })).filter((s) => s.k < key).sort((a, b) => (a.k < b.k ? 1 : -1)); if (!ss.length) return null;
+    const ab = (await db.attendance.where('sessionId').equals(ss[0].id).toArray()).filter((a) => a.status === 1).map((a) => a.studentId); return { s: ss[0], ab }; }, [classId, key], null);
+  const ids = students.map((s) => s.id); const fs = useLive(async () => (ids.length ? await db.follow.where('studentId').anyOf(ids).toArray() : []), [ids.join()], []);
+  const miss = useLive(async () => { const ass = await db.assessments.where('classId').equals(classId).toArray(); const by = {}; if (ass.length) (await db.scores.where('assessmentId').anyOf(ass.map((a) => a.id)).toArray()).forEach((x) => { by[x.studentId + '|' + x.assessmentId] = x.score; }); return { ass, by }; }, [classId], null);
+  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const absent = last ? last.ab.map((i) => byId[i]).filter(Boolean) : [];
+  const due = fs.filter((x) => x.sess !== key && (!x.done || x.doneDate === date)); const left = due.filter((x) => !x.done).length;
+  const ms = miss ? missingOf(miss.ass, students, miss.by, ex).map((r) => ({ a: r.a, m: r.miss.filter((s) => (status[s.id] || 0) !== 1) })).filter((r) => r.m.length) : [];
+  const L = last && last.s; const hasLast = L && (L.topic || L.done || L.note || absent.length); if (!hasLast && !due.length && !ms.length) return null;
+  return <section class="card bfr" aria-label="قبل أن تبدأ"><button class="bfh press" aria-expanded={open} onClick={() => setOpen(!open)}><b class="grow">قبل أن تبدأ</b>{!open && left > 0 && <span class="chip k-su">متابعات: {left}</span>}<span aria-hidden="true">{open ? '▴' : '▾'}</span></button>
+    {open && <>
+      {hasLast && <div class="bfs"><small>الحصة الماضية · {dayLbl(L.date)}</small>{(L.topic || L.done > 0) && <div><b>{L.topic || 'الدرس'}</b>{L.done > 0 && ' · ' + DONE_LBL[L.done]}</div>}{L.note && <div class="bfn">{L.note}</div>}{absent.length > 0 && <div>غاب عنها: {someNames(absent, 8)}</div>}</div>}
+      {due.length > 0 && <div class="bfs"><small>متابعات</small>{due.map((x) => <FollowRow key={x.id} x={x} name={short((byId[x.studentId] || {}).name || '')} sub={(status[x.studentId] || 0) === 1 ? 'غائب اليوم' : null} />)}</div>}
+      {ms.length > 0 && <div class="bfs"><small>حاضرون لم يختبروا بعد</small>{ms.map((r) => <div key={r.a.id}><b>{r.a.title}:</b> {someNames(r.m)}</div>)}</div>}</>}
+  </section>;
+}
+// seating: slots[] counts from the front row (nearest the board), right to left; the front row is drawn at the bottom, as the teacher sees it
+const seatRows = (cols, slots) => { const R = []; for (let i = 0; i < slots.length; i += cols) R.push(slots.slice(i, i + cols).map((id, j) => ({ id, i: i + j }))); return R; };
+const cleanSeats = (seat, students) => { if (!seat || !seat.slots) return null; const have = new Set(students.map((s) => s.id)); const slots = seat.slots.map((x) => (have.has(x) ? x : null)); return slots.some((x) => x) ? { cols: seat.cols, slots } : null; };
+function SeatGrid({ seat, students, render }) {
+  const st = cleanSeats(seat, students); if (!st) return <div class="seats">{students.map(render)}</div>;
+  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const R = seatRows(st.cols, st.slots); while (R.length && R[R.length - 1].every((c) => !c.id)) R.pop(); const rest = students.filter((s) => !st.slots.includes(s.id));
+  return <><div class={'seats map' + (st.cols > 4 ? ' dense' : '')} style={'grid-template-columns:repeat(' + st.cols + ',minmax(0,1fr))'}>{R.reverse().flatMap((r) => r.map((c) => (c.id ? render(byId[c.id]) : <span key={'e' + c.i} class="noseat" aria-hidden="true" />)))}</div><div class="brd">السبورة</div>
+    {rest.length > 0 && <><div class="muted" style="margin:0;font-size:13px">بلا مقعد محدد</div><div class="seats">{rest.map(render)}</div></>}</>;
+}
+function SeatSheet({ classId, students, seat, close }) {
+  const n = students.length; const mk = (cols) => Array(cols * Math.ceil(n / cols)).fill(null);
+  const c0 = cleanSeats(seat, students); const [cols, setCols] = useState(c0 ? c0.cols : 5); const [slots, setSlots] = useState(c0 ? c0.slots : mk(5)); const [sel, setSel] = useState(() => (c0 ? c0.slots.indexOf(null) : 0));
+  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const tray = students.filter((s) => !slots.includes(s.id));
+  const put = (sl, c = cols) => { setSlots(sl); setSetting('seats_' + classId, { cols: c, slots: sl }); };
+  const nextEmpty = (sl, from) => { for (let k = 1; k <= sl.length; k++) { const i = (from + k + sl.length) % sl.length; if (sl[i] == null) return i; } return -1; };
+  const tap = (i) => { if (sel === i) { setSel(slots[i] ? -1 : nextEmpty(slots, i)); return; } if (sel >= 0 && slots[sel]) { const sl = slots.slice(); const t = sl[i]; sl[i] = sl[sel]; sl[sel] = t; put(sl); setSel(-1); } else setSel(i); };
+  const place = (id) => { let sl = slots.slice(); let i = sel >= 0 && sl[sel] == null ? sel : sl.indexOf(null); if (i < 0) { i = sl.length; sl = sl.concat(Array(cols).fill(null)); } sl[i] = id; put(sl); setSel(nextEmpty(sl, i)); };
+  const recol = (c) => { if (c === cols) return; const rows = Math.max(Math.ceil(slots.length / cols), Math.ceil(n / c)); const sl = Array(rows * c).fill(null); slots.forEach((id, i) => { const r = Math.floor(i / cols), k = i % cols; if (id && k < c) sl[r * c + k] = id; }); setCols(c); put(sl, c); setSel(sl.indexOf(null)); };
+  const held = sel >= 0 && slots[sel] ? byId[slots[sel]] : null;
+  return <Sheet onClose={close}><h2 class="h2">ترتيب المقاعد</h2>
+    <div class="muted" style="margin:0;font-size:14px">{held ? 'اختر مقعدًا لنقل ' + short(held.name) + ' إليه، أو طالبًا آخر لتبديلهما.' : tray.length ? 'اضغط الأسماء بترتيب جلوسهم من الصف الأمامي يمينًا. لترك مقعد فارغ اضغط المقعد المحدد نفسه، أو حدّد أي مقعد آخر.' : 'لتبديل طالبين اضغط الأول ثم الثاني.'}</div>
+    <div class="row" style="gap:10px"><span style="font-weight:700">المقاعد في الصف</span><div class="seg grow" style="grid-template-columns:repeat(4,1fr)" role="group" aria-label="عدد المقاعد في الصف">{[3, 4, 5, 6].map((c) => <button key={c} class="press" aria-pressed={cols === c} onClick={() => recol(c)}>{c}</button>)}</div></div>
+    <div class="sgrid" style={'grid-template-columns:repeat(' + cols + ',minmax(0,1fr))'}>{seatRows(cols, slots).reverse().flatMap((r) => r.map(({ id, i }) => <button key={i} class={'sc press' + (id ? ' on' : '') + (sel === i ? ' cur' : '')} aria-pressed={sel === i} aria-label={id ? byId[id].name : 'مقعد فارغ ' + (i + 1)} onClick={() => tap(i)}>{id ? short(byId[id].name) : ''}</button>))}</div>
+    <div class="brd">السبورة</div>
+    {held && <button class="btn alt sm press" onClick={() => { const sl = slots.slice(); sl[sel] = null; put(sl); }}>إخلاء مقعد {short(held.name)}</button>}
+    {tray.length > 0 && <><b>بلا مقعد ({tray.length})</b><div style="display:flex;gap:6px;flex-wrap:wrap">{tray.map((s) => <button key={s.id} class="tag press" onClick={() => place(s.id)}>{short(s.name)}</button>)}</div></>}
+    <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => put(slots.concat(Array(cols).fill(null)))}>+ صف مقاعد</button><button class="btn alt sm press grow" disabled={tray.length === n} onClick={() => { if (confirm('إلغاء ترتيب المقاعد لهذه الشعبة؟')) { const sl = mk(cols); put(sl); setSel(0); } }}>البدء من جديد</button></div>
+    <button class="btn press" onClick={close}>تم</button></Sheet>;
+}
+
 function SessionRun({ classId, period0, go, notify, settings }) {
   const cls = useLive(() => db.classes.get(classId), [classId]);
   const students = useLive(() => db.students.where('classId').equals(classId).sortBy('id'), [classId], []);
@@ -616,7 +708,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
     const list = (evs[cur] || []).slice(); const i = list.findIndex((e) => e.t === t && e.label === label); if (i >= 0) list.splice(i, 1); else list.push({ t, label });
     setEvs({ ...evs, [cur]: list }); touch();
   };
-  const [taps, setTaps] = useState([]);
+  const [taps, setTaps] = useState([]); const [seatS, setSeatS] = useState(false); const [fol, setFol] = useState(false);
   const evTap = (id) => { const list = (evs[id] || []).slice(); list.push({ t: actL.t, label: actL.label }); setEvs({ ...evs, [id]: list }); setTaps([...taps, { id, t: actL.t, label: actL.label }]); setSel(id); silent.current = true; setAuto((a) => a + 1); try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
   const evUndo = () => { const l = taps[taps.length - 1]; if (!l) return; const list = (evs[l.id] || []).slice(); const i = list.map((e) => e.t + '|' + e.label).lastIndexOf(l.t + '|' + l.label); if (i >= 0) list.splice(i, 1); setEvs({ ...evs, [l.id]: list }); setTaps(taps.slice(0, -1)); silent.current = true; setAuto((a) => a + 1); };
   const good = (id) => { const list = (evs[id] || []).slice(); if (!list.some((e) => e.t === 'p' && e.label === pos[0])) list.push({ t: 'p', label: pos[0] }); setEvs({ ...evs, [id]: list }); touch(); };
@@ -661,17 +753,19 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       <LessonBar classId={classId} settings={settings} upMeta={upMeta} notify={notify} />
       {students.length === 0 ? <div class="card"><p class="muted" style="margin:0">لا طلاب في هذه الشعبة.</p></div> : <>
         {tool === 'att' && <>
+          {mode === 'att' && ready === period && <BeforeCard key={period} classId={classId} date={date} period={period} students={students} status={status} ex={settings.exempt || {}} />}
           <div class="seg" style="grid-template-columns:1fr 1fr" role="tablist" aria-label="وضع الشاشة"><button class="press" aria-pressed={mode === 'att'} onClick={() => setMode('att')}>حضور</button><button class="press" aria-pressed={mode === 'ev'} onClick={() => setMode('ev')}>تقييم</button></div>
           {mode === 'ev' ? <div class="evbar" role="group" aria-label="التقييم الحالي">
             {[['p', pos, selP, '+'], ['n', neg, selN, '−']].map(([t, arr, sv, sg]) => { const lab = t === 'p' ? (sv && arr.includes(sv) ? sv : arr[0]) : (sv && arr.includes(sv) ? sv : arr[0]); const on = actT === t;
               return <button key={t} class={'evb press ' + t + (on ? ' on' : '')} aria-pressed={on} aria-label={(t === 'p' ? 'إيجابي: ' : 'سلبي: ') + lab} onClick={() => (on ? setPk(t) : setActT(t))}><b aria-hidden="true">{sg}</b><span class="grow">{lab || '—'}</span><span aria-hidden="true">▾</span></button>; })}
             <button class="evb undo press" disabled={!taps.length} aria-label="تراجع عن آخر تقييم" onClick={evUndo}>↶</button></div>
           : <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>}
-          <div class="seats">{students.map((s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const pp = e.filter((x) => x.t === 'p').length, qn = e.length - pp;
+          <SeatGrid seat={settings['seats_' + classId]} students={students} render={(s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const pp = e.filter((x) => x.t === 'p').length, qn = e.length - pp;
             return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={mode === 'ev' ? s.name + ': تسجيل ' + actL.label : s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => (mode === 'ev' ? evTap(s.id) : cycle(s))} style={mode === 'ev' && taps.length && taps[taps.length - 1].id === s.id ? 'outline:3px solid ' + (taps[taps.length - 1].t === 'p' ? 'var(--ma-f)' : 'var(--re-f)') : ''}>
               <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
               {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{pp}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{qn}</span></span>}
-              <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; })}</div>
+              <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; }} />
+          <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => setSeatS(true)}>ترتيب المقاعد</button><button class="btn alt sm press grow" onClick={() => setFol(true)}>+ متابعة لطالب</button></div>
           </>}
         <div style={tool === 'tmr' ? 'display:contents' : 'display:none'}><Timer key={period + JSON.stringify(phases)} id={classId + '|' + date + '|' + period} hidden={tool !== 'tmr'} notify={notify} phases={phases} onEdit={() => setPh(true)} /></div>
         {tool === 'pick' && <Pick classId={classId} students={students} status={status} rec={rec} />}
@@ -692,6 +786,8 @@ function SessionRun({ classId, period0, go, notify, settings }) {
       {undo && <div class="undo" role="status" aria-live="polite"><span class="grow">{undo.msg}</span><button onClick={() => { setStatus(undo.status); setEvs(undo.evs); setUndo(null); touch(); }}>تراجع</button></div>}
       {students.length > 0 && ready === period && (!saved && !due.current ? <div class="row" style="gap:10px"><span class="muted grow" role="status" style="margin:0;font-size:13px">لم تُسجَّل الحصة {period} بعد. تُسجَّل مع أول تغيير.</span><button class="btn alt sm press" onClick={() => save('silent')}>الكل حاضر</button></div>
         : <div class="muted" role="status" style="margin:0;text-align:center;font-size:13px">{saved ? '✓ تُحفظ التغييرات تلقائيًا' : 'جارٍ الحفظ…'}</div>)}</div>
+    {seatS && <SeatSheet classId={classId} students={students} seat={settings['seats_' + classId]} close={() => setSeatS(false)} />}
+    {fol && <FollowSheet students={students} sid0={cur} sess={date + '|' + p2(period)} close={() => setFol(false)} notify={notify} />}
     {delL && <Sheet onClose={() => setDelL(false)}><h2 class="h2">حذف تقييم من القائمة</h2><div class="muted" style="margin:0">اضغط على التقييم لحذفه. ما سُجّل سابقًا للطلاب يبقى في سجلاتهم.</div>
       {[['p', pos, 'إيجابي'], ['n', neg, 'سلبي']].map(([t, arr, h]) => <div key={t}><div style={'font-size:13px;font-weight:800;margin:6px 0;color:var(--' + (t === 'p' ? 'ma' : 're') + '-f)'}>{h}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{arr.length === 0 && <span class="muted" style="margin:0">لا توجد تقييمات</span>}{arr.map((l) => <button key={l} class={'tag press ' + t} aria-label={'حذف ' + l} onClick={() => delLabel(t, l)}><b aria-hidden="true" style="font-size:18px">×</b>{l}</button>)}</div></div>)}
       <button class="btn press" onClick={() => setDelL(false)}>تم</button></Sheet>}
@@ -773,8 +869,8 @@ function StudentEdit({ st, close, notify, gone }) {
     }); notify(moved ? 'نُقل الطالب' : 'حُفظ التعديل'); close();
   }
   async function remove() {
-    await db.transaction('rw', db.students, db.attendance, db.evals, db.scores, db.submissions, async () => {
-      for (const t of [db.attendance, db.evals, db.scores, db.submissions]) await t.where('studentId').equals(st.id).delete(); await db.students.delete(st.id);
+    await db.transaction('rw', db.students, db.attendance, db.evals, db.scores, db.submissions, db.follow, async () => {
+      for (const t of [db.attendance, db.evals, db.scores, db.submissions, db.follow]) await t.where('studentId').equals(st.id).delete(); await db.students.delete(st.id);
     }); notify('حُذف الطالب'); gone();
   }
   if (del) return <Sheet onClose={close}><h2 class="h2">حذف {st.name}؟</h2><p class="muted" style="margin:0">سيُحذف حضوره وتقييماته ودرجاته من هذا الهاتف، ولا يمكن التراجع.</p>
@@ -787,7 +883,7 @@ function StudentEdit({ st, close, notify, gone }) {
     <button class="btn alt sm press" style="color:var(--re-f)" onClick={() => setDel(true)}>حذف الطالب</button></Sheet>;
 }
 function Student({ id, go, notify, back }) {
-  const [rep, setRep] = useState(null); const [ed, setEd] = useState(false);
+  const [rep, setRep] = useState(null); const [ed, setEd] = useState(false); const [fol, setFol] = useState(false);
   const d = useLive(async () => {
     const st = await db.students.get(id); if (!st) return null; const cls = await db.classes.get(st.classId);
     const att = await db.attendance.where('studentId').equals(id).toArray(); const evs = (await db.evals.where('studentId').equals(id).toArray()).sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -795,7 +891,8 @@ function Student({ id, go, notify, back }) {
     const ass = (await db.assessments.where('classId').equals(st.classId).sortBy('date')); const sc = await db.scores.where('studentId').equals(id).toArray(); const scm = Object.fromEntries(sc.map((x) => [x.assessmentId, x.score]));
     const grades = ass.filter((x) => scm[x.id] != null).map((x) => ({ t: x.title, p: Math.round((scm[x.id] / x.max) * 100) }));
     const hw = await db.assignments.where('classId').equals(st.classId).toArray(); const sub = (await db.submissions.where('studentId').equals(id).toArray()).filter((x) => x.done).length;
-    return { st, cls, att, evs, th, grades, hw: hw.length, sub, gender: await getSetting('gender', 'm') };
+    const fol = (await db.follow.where('studentId').equals(id).toArray()).filter((x) => !x.done || x.doneDate === todayISO());
+    return { fs: fol, st, cls, att, evs, th, grades, hw: hw.length, sub, gender: await getSetting('gender', 'm') };
   }, [id]);
   if (!d) return <><Top title="" back={() => go('search')} /><div class="body" /></>;
   const { st, cls, att, evs, th, grades, hw, sub, gender } = d; const cl = classify(grades.map((g) => g.p), th); const c = (v) => att.filter((a) => a.status === v).length;
@@ -809,12 +906,15 @@ function Student({ id, go, notify, back }) {
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{np}</b><span>تقييم إيجابي</span></div><div class="stat k-re"><b>{nn}</b><span>تقييم سلبي</span></div></div>
       <button class="btn press" onClick={() => setRep('teacher')}><Icon d={P.doc} size={22} /><span>إعداد تقرير</span></button>
       <button class="btn alt sm press" onClick={() => setEd(true)}>تعديل الاسم أو الشعبة</button>
+      <section class="card" style="gap:6px"><div class="row"><h2 class="h2 grow">المتابعات</h2><button class="btn alt sm press" onClick={() => setFol(true)}>+ متابعة</button></div>
+        {d.fs.length === 0 ? <span class="muted" style="margin:0">لا متابعات مفتوحة. ما تضيفه يظهر لك في حصته التالية.</span> : d.fs.map((x) => <FollowRow key={x.id} x={x} sub={dayLbl(x.date)} />)}</section>
       <section class="card"><h2 class="h2">سجل التقييمات</h2>
         {evs.length === 0 ? <span class="muted">لا تقييمات بعد. تُسجَّل من شاشة الحصة.</span> : evs.slice(0, 30).map((e) => <div key={e.id} class="row" style="min-height:48px;border-bottom:1px solid var(--ln)">
           <span class={'chip ' + (e.type === 'p' ? 'k-ma' : 'k-re')}><b aria-hidden="true">{e.type === 'p' ? '+' : '−'}</b>{e.type === 'p' ? 'إيجابي' : 'سلبي'}</span>
           <div class="grow"><div style="font-weight:700">{e.label}</div><div class="muted" style="font-size:13px">{e.date}</div></div>
           <button class="iconbtn press" aria-label={'حذف تقييم ' + e.label} onClick={async () => { await db.evals.delete(e.id); notify('حُذف التقييم'); }}><Icon d={P.trash} size={20} /></button></div>)}</section>
     </div>
+    {fol && <FollowSheet students={[st]} sid0={st.id} close={() => setFol(false)} notify={notify} />}
     {ed && <StudentEdit st={st} close={() => setEd(false)} notify={notify} gone={() => go(back || 'search')} />}
     {rep && <Sheet onClose={() => setRep(null)}><h2 class="h2">تقرير {short(st.name)}</h2>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={rep === 'teacher'} onClick={() => setRep('teacher')}>تقرير للمعلم</button><button aria-pressed={rep === 'parent'} onClick={() => setRep('parent')}>رسالة لولي الأمر</button></div>
@@ -867,7 +967,7 @@ function HomeworkDetail({ a, back, notify }) {
 
 /* ---------------- Levels / grades ---------------- */
 function Levels({ go, notify, settings }) {
-  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const [more, setMore] = useState(false); const [rem, setRem] = useState(false); const [rep, setRep] = useState(false); const [sortLv, setSortLv] = useState(false); const gfile = useRef();
+  const classes = useClasses(); const [cid, setCid] = useState(null); const [adding, setAdding] = useState(false); const [t, setT] = useState(''); const [mx, setMx] = useState('20'); const [enter, setEnter] = useState(null); const [filter, setFilter] = useState('all'); const [gi, setGi] = useState(null); const [more, setMore] = useState(false); const [rem, setRem] = useState(false); const [mis, setMis] = useState(false); const [rep, setRep] = useState(false); const [sortLv, setSortLv] = useState(false); const gfile = useRef();
   const th = settings.th || DEF_TH; const cur = cid && classes.find((c) => c.id === cid) ? cid : classes[0] && classes[0].id;
   const data = useLive(async () => {
     if (!cur) return null; const students = await db.students.where('classId').equals(cur).sortBy('id'); const ass = (await db.assessments.where('classId').equals(cur).toArray()).sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
@@ -905,9 +1005,11 @@ function Levels({ go, notify, settings }) {
           <tbody>{list.map(({ s, c }) => <tr key={s.id}><td class="gn"><button class="gname press" onClick={() => go('student', { id: s.id, back: 'levels' })}><i class={'dot' + (c ? ' d-' + c.k : '')} />{short(s.name)}</button></td>
             {data.ass.map((x) => { const v = data.by[s.id + '|' + x.id]; return <td key={x.id + '-' + v}><input class="gc" type="number" inputmode="decimal" min="0" max={x.max} aria-label={'درجة ' + s.name + ' في ' + x.title} defaultValue={v != null ? v : ''} onBlur={(e) => saveCell(s, x, e.target)} /></td>; })}
             <td class="gl">{c ? <span class={'chip ' + KIND[c.k][1]}>{c.mean}%{c.tr === 'up' ? <b class="tru" aria-label="في تحسّن"> ↑</b> : c.tr === 'down' ? <b class="trd" aria-label="في تراجع"> ↓</b> : null}</span> : <span class="muted">—</span>}</td>{(() => { const b = data.beh[s.id] || { p: 0, n: 0, ab: 0 }; return <td class="gb">{b.p + b.n + b.ab === 0 ? <span class="muted">—</span> : <><b class="tru">+{b.p}</b> <b class="trd">−{b.n}</b>{b.ab > 0 && <span class="gab" title="غياب"> غ{b.ab}</span>}</>}</td>; })()}</tr>)}</tbody></table></div>
+        {(() => { const c = missingOf(data.ass, data.students, data.by, settings.exempt || {}).reduce((a, r) => a + r.miss.length, 0); return data.ass.length > 0 && <button class="btn alt sm press" onClick={() => setMis(true)}>من لم يختبر ({c})</button>; })()}
         <div style="display:flex;gap:8px"><button class="btn alt sm press grow" disabled={!list.some((r) => r.c && (r.c.k === 'su' || r.c.k === 're')) && !data.rows.some((r) => r.c && (r.c.k === 'su' || r.c.k === 're'))} onClick={() => setRem(true)}>مجموعات علاجية</button><button class="btn alt sm press grow" disabled={ranked === 0} onClick={() => setRep(true)}>تقرير الشعبة</button></div>
         {data.ass.length > 0 && <p class="muted" style="font-size:13px;margin:0">اكتب الدرجة في الخانة مباشرة، وتُحفظ تلقائيًا. اضغط عنوان العمود لإدخال الدرجات لكل الشعبة أو حذف التقويم.</p>}</>}</>}
     </div>
+    {mis && data && <MissingSheet data={data} ex={settings.exempt || {}} close={() => setMis(false)} notify={notify} />}
     {rem && data && <RemedialSheet rows={data.rows} close={() => setRem(false)} notify={notify} />}
     {rep && data && <ReportSheet rows={data.rows} ass={data.ass} by={data.by} cname={(classes.find((c) => c.id === cur) || {}).name || ''} th={th} close={() => setRep(false)} notify={notify} />}
     {more && <Sheet onClose={() => setMore(false)}><h2 class="h2">تصدير واستيراد</h2>

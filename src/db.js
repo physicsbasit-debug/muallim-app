@@ -15,7 +15,8 @@ db.version(2).stores({
   scores: '++id,[assessmentId+studentId],assessmentId,studentId'
 });
 db.version(3).stores({ quick: '++id,sessionId,classId,date' });
-export const TABLES = ['classes', 'students', 'sessions', 'attendance', 'evals', 'settings', 'assignments', 'submissions', 'assessments', 'scores', 'quick'];
+db.version(4).stores({ follow: '++id,studentId,date' });
+export const TABLES = ['classes', 'students', 'sessions', 'attendance', 'evals', 'settings', 'assignments', 'submissions', 'assessments', 'scores', 'quick', 'follow'];
 export const DEF_PHASES = [{ n: 'تهيئة', m: 5 }, { n: 'شرح', m: 15 }, { n: 'نشاط', m: 15 }, { n: 'تقويم', m: 10 }];
 export const DEF_TH = { en: 90, ma: 70, su: 50 };
 export function classify(pcts, th) {
