@@ -658,33 +658,49 @@ function BeforeCard({ classId, date, period, students, status, ex }) {
       {ms.length > 0 && <div class="bfs"><small>حاضرون لم يختبروا بعد</small>{ms.map((r) => <div key={r.a.id}><b>{r.a.title}:</b> {someNames(r.m)}</div>)}</div>}</>}
   </section>;
 }
-// seating: slots[] counts from the front row (nearest the board), right to left; the front row is drawn at the bottom, as the teacher sees it
-const seatRows = (cols, slots) => { const R = []; for (let i = 0; i < slots.length; i += cols) R.push(slots.slice(i, i + cols).map((id, j) => ({ id, i: i + j }))); return R; };
-const cleanSeats = (seat, students) => { if (!seat || !seat.slots) return null; const have = new Set(students.map((s) => s.id)); const slots = seat.slots.map((x) => (have.has(x) ? x : null)); return slots.some((x) => x) ? { cols: seat.cols, slots } : null; };
+// seating: two room layouts of 38 desks, drawn with the board at the top. A slot number is a fixed desk; blocks fill right to left, front to back.
+// Each layout keeps its own arrangement: { type, rows: [38 ids], u: [38 ids] }
+const SEATS_N = 38;
+const LAYOUTS = {
+  rows: { name: 'طولي', main: [{ t: 'اليمين', cols: 2, from: 0, n: 10 }, { t: 'المنتصف', cols: 3, from: 10, n: 18 }, { t: 'اليسار', cols: 2, from: 28, n: 10 }], back: [] },
+  u: { name: 'حرف U', main: [{ t: 'اليمين', cols: 1, from: 0, n: 9 }, { t: 'المنتصف', cols: 2, from: 28, n: 10, face: true }, { t: 'اليسار', cols: 1, from: 19, n: 9 }], back: [{ t: 'الخلف: النصف الأيمن', cols: 5, from: 9, n: 5 }, { t: 'الخلف: النصف الأيسر', cols: 5, from: 14, n: 5 }] }
+};
+const lng = (n) => (short(n).split(' ').some((w) => w.length > 7) ? ' lng' : '');
+const noSeats = () => Array(SEATS_N).fill(null);
+function readSeats(v, students) {
+  const have = new Set(students.map((s) => s.id)); const ok = (a) => noSeats().map((_, i) => (a && have.has(a[i]) ? a[i] : null));
+  if (v && v.slots) { // first version: a free grid, front row first; keep every student in the same row and column when that desk exists
+    const out = noSeats(); const rest = []; v.slots.forEach((id, i) => { if (!have.has(id)) return; const r = Math.floor(i / v.cols), c = i % v.cols; const k = c < 2 ? (r < 5 ? r * 2 + c : -1) : c < 5 ? (r < 6 ? 10 + r * 3 + c - 2 : -1) : (r < 5 ? 28 + r * 2 + c - 5 : -1); if (k >= 0 && !out[k]) out[k] = id; else rest.push(id); });
+    rest.forEach((id) => { const i = out.indexOf(null); if (i >= 0) out[i] = id; }); return { type: 'rows', rows: out, u: noSeats() };
+  }
+  return { type: v && v.type === 'u' ? 'u' : 'rows', rows: ok(v && v.rows), u: ok(v && v.u) };
+}
+function Room({ type, cell, labels }) {
+  const L = LAYOUTS[type]; const Block = (b) => <div key={b.from} class="rb" style={'flex:' + (type === 'u' && b.cols === 2 ? 2.2 : b.cols) + ' 1 0'}><div class="rbg" style={'grid-template-columns:repeat(' + b.cols + ',minmax(0,1fr))'}>{Array.from({ length: b.n }, (_, k) => cell(b.from + k, b.face ? (k % 2 === 0 ? '←' : '→') : ''))}</div>{labels && <small>{b.t}</small>}</div>;
+  return <div class={'room ' + type}><div class="brd">السبورة</div><div class="rmain">{L.main.map(Block)}</div>{L.back.map(Block)}</div>;
+}
 function SeatGrid({ seat, students, render }) {
-  const st = cleanSeats(seat, students); if (!st) return <div class="seats">{students.map(render)}</div>;
-  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const R = seatRows(st.cols, st.slots); while (R.length && R[R.length - 1].every((c) => !c.id)) R.pop(); const rest = students.filter((s) => !st.slots.includes(s.id));
-  return <><div class={'seats map' + (st.cols > 4 ? ' dense' : '')} style={'grid-template-columns:repeat(' + st.cols + ',minmax(0,1fr))'}>{R.reverse().flatMap((r) => r.map((c) => (c.id ? render(byId[c.id]) : <span key={'e' + c.i} class="noseat" aria-hidden="true" />)))}</div><div class="brd">السبورة</div>
+  const st = readSeats(seat, students); const slots = st[st.type]; if (!slots.some(Boolean)) return <div class="seats">{students.map(render)}</div>;
+  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const rest = students.filter((s) => !slots.includes(s.id));
+  return <><Room type={st.type} cell={(i) => (slots[i] ? render(byId[slots[i]]) : <span key={'e' + i} class="noseat" aria-hidden="true" />)} />
     {rest.length > 0 && <><div class="muted" style="margin:0;font-size:13px">بلا مقعد محدد</div><div class="seats">{rest.map(render)}</div></>}</>;
 }
 function SeatSheet({ classId, students, seat, close }) {
-  const n = students.length; const mk = (cols) => Array(cols * Math.ceil(n / cols)).fill(null);
-  const c0 = cleanSeats(seat, students); const [cols, setCols] = useState(c0 ? c0.cols : 5); const [slots, setSlots] = useState(c0 ? c0.slots : mk(5)); const [sel, setSel] = useState(() => (c0 ? c0.slots.indexOf(null) : 0));
-  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const tray = students.filter((s) => !slots.includes(s.id));
-  const put = (sl, c = cols) => { setSlots(sl); setSetting('seats_' + classId, { cols: c, slots: sl }); };
+  const [st, setSt] = useState(() => readSeats(seat, students)); const slots = st[st.type]; const [sel, setSel] = useState(() => slots.indexOf(null));
+  const byId = Object.fromEntries(students.map((s) => [s.id, s])); const tray = students.filter((s) => !slots.includes(s.id)); const full = !slots.includes(null);
+  const store = (n) => { setSt(n); setSetting('seats_' + classId, n); }; const put = (sl) => store({ ...st, [st.type]: sl });
   const nextEmpty = (sl, from) => { for (let k = 1; k <= sl.length; k++) { const i = (from + k + sl.length) % sl.length; if (sl[i] == null) return i; } return -1; };
   const tap = (i) => { if (sel === i) { setSel(slots[i] ? -1 : nextEmpty(slots, i)); return; } if (sel >= 0 && slots[sel]) { const sl = slots.slice(); const t = sl[i]; sl[i] = sl[sel]; sl[sel] = t; put(sl); setSel(-1); } else setSel(i); };
-  const place = (id) => { let sl = slots.slice(); let i = sel >= 0 && sl[sel] == null ? sel : sl.indexOf(null); if (i < 0) { i = sl.length; sl = sl.concat(Array(cols).fill(null)); } sl[i] = id; put(sl); setSel(nextEmpty(sl, i)); };
-  const recol = (c) => { if (c === cols) return; const rows = Math.max(Math.ceil(slots.length / cols), Math.ceil(n / c)); const sl = Array(rows * c).fill(null); slots.forEach((id, i) => { const r = Math.floor(i / cols), k = i % cols; if (id && k < c) sl[r * c + k] = id; }); setCols(c); put(sl, c); setSel(sl.indexOf(null)); };
+  const place = (id) => { const sl = slots.slice(); const i = sel >= 0 && sl[sel] == null ? sel : sl.indexOf(null); if (i < 0) return; sl[i] = id; put(sl); setSel(nextEmpty(sl, i)); };
+  useEffect(() => { const el = tray.length && document.querySelector('.sc.cur'); if (el) el.scrollIntoView({ block: 'nearest' }); }, [sel, st.type]);
   const held = sel >= 0 && slots[sel] ? byId[slots[sel]] : null;
   return <Sheet onClose={close}><h2 class="h2">ترتيب المقاعد</h2>
-    <div class="muted" style="margin:0;font-size:14px">{held ? 'اختر مقعدًا لنقل ' + short(held.name) + ' إليه، أو طالبًا آخر لتبديلهما.' : tray.length ? 'اضغط الأسماء بترتيب جلوسهم من الصف الأمامي يمينًا. لترك مقعد فارغ اضغط المقعد المحدد نفسه، أو حدّد أي مقعد آخر.' : 'لتبديل طالبين اضغط الأول ثم الثاني.'}</div>
-    <div class="row" style="gap:10px"><span style="font-weight:700">المقاعد في الصف</span><div class="seg grow" style="grid-template-columns:repeat(4,1fr)" role="group" aria-label="عدد المقاعد في الصف">{[3, 4, 5, 6].map((c) => <button key={c} class="press" aria-pressed={cols === c} onClick={() => recol(c)}>{c}</button>)}</div></div>
-    <div class="sgrid" style={'grid-template-columns:repeat(' + cols + ',minmax(0,1fr))'}>{seatRows(cols, slots).reverse().flatMap((r) => r.map(({ id, i }) => <button key={i} class={'sc press' + (id ? ' on' : '') + (sel === i ? ' cur' : '')} aria-pressed={sel === i} aria-label={id ? byId[id].name : 'مقعد فارغ ' + (i + 1)} onClick={() => tap(i)}>{id ? short(byId[id].name) : ''}</button>))}</div>
-    <div class="brd">السبورة</div>
+    <div class="seg" style="grid-template-columns:1fr 1fr" role="group" aria-label="شكل الصف">{['rows', 'u'].map((t) => <button key={t} class="press" aria-pressed={st.type === t} onClick={() => { if (t === st.type) return; store({ ...st, type: t }); setSel(st[t].indexOf(null)); }}>{LAYOUTS[t].name}</button>)}</div>
+    <div class="muted" style="margin:0;font-size:14px">{held ? 'اختر مقعدًا لنقل ' + short(held.name) + ' إليه، أو طالبًا آخر لتبديلهما.' : tray.length && full ? 'امتلأت المقاعد الـ' + SEATS_N + '. يظهر الباقون أسفل المخطط في الحصة.' : tray.length ? 'حدّد مقعدًا ثم اضغط اسم الطالب من القائمة أسفل المخطط، وينتقل التحديد إلى المقعد التالي وحده.' : 'لتبديل طالبين اضغط الأول ثم الثاني.'}</div>
+    <Room type={st.type} labels cell={(i, arrow) => { const id = slots[i]; return <button key={i} class={'sc press' + (id ? ' on' : '') + (sel === i ? ' cur' : '')} aria-pressed={sel === i} aria-label={id ? byId[id].name : 'مقعد فارغ ' + (i + 1)} onClick={() => tap(i)}>{id ? <span class={lng(byId[id].name)}>{short(byId[id].name)}</span> : <span class="arw">{arrow}</span>}</button>; }} />
     {held && <button class="btn alt sm press" onClick={() => { const sl = slots.slice(); sl[sel] = null; put(sl); }}>إخلاء مقعد {short(held.name)}</button>}
-    {tray.length > 0 && <><b>بلا مقعد ({tray.length})</b><div style="display:flex;gap:6px;flex-wrap:wrap">{tray.map((s) => <button key={s.id} class="tag press" onClick={() => place(s.id)}>{short(s.name)}</button>)}</div></>}
-    <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => put(slots.concat(Array(cols).fill(null)))}>+ صف مقاعد</button><button class="btn alt sm press grow" disabled={tray.length === n} onClick={() => { if (confirm('إلغاء ترتيب المقاعد لهذه الشعبة؟')) { const sl = mk(cols); put(sl); setSel(0); } }}>البدء من جديد</button></div>
+    {tray.length > 0 && <div class="stray"><b>بلا مقعد ({tray.length})</b><div style="display:flex;gap:6px;flex-wrap:wrap">{tray.map((s) => <button key={s.id} class="tag press" disabled={full} onClick={() => place(s.id)}>{short(s.name)}</button>)}</div></div>}
+    <button class="btn alt sm press" disabled={tray.length === students.length} onClick={() => { if (confirm('إفراغ مقاعد شكل «' + LAYOUTS[st.type].name + '» لهذه الشعبة؟')) { put(noSeats()); setSel(0); } }}>إفراغ المقاعد</button>
     <button class="btn press" onClick={close}>تم</button></Sheet>;
 }
 
@@ -762,7 +778,7 @@ function SessionRun({ classId, period0, go, notify, settings }) {
           : <div class="hint">اضغط على الطالب لتغيير حالته: حاضر ثم غائب ثم متأخر</div>}
           <SeatGrid seat={settings['seats_' + classId]} students={students} render={(s) => { const v = status[s.id] || 0; const e = evs[s.id] || []; const pp = e.filter((x) => x.t === 'p').length, qn = e.length - pp;
             return <button key={s.id} class={'seat press ' + (v === 1 ? 'absent' : v === 2 ? 'late' : '') + (s.id === cur ? ' sel' : '')} aria-label={mode === 'ev' ? s.name + ': تسجيل ' + actL.label : s.name + ': ' + ST[v][0] + '. اضغط لتغيير الحالة'} onClick={() => (mode === 'ev' ? evTap(s.id) : cycle(s))} style={mode === 'ev' && taps.length && taps[taps.length - 1].id === s.id ? 'outline:3px solid ' + (taps[taps.length - 1].t === 'p' ? 'var(--ma-f)' : 'var(--re-f)') : ''}>
-              <Avatar name={s.name} id={s.id} size={38} /><span class="nm">{short(s.name)}</span>
+              <Avatar name={s.name} id={s.id} size={38} /><span class={'nm' + lng(s.name)}>{short(s.name)}</span>
               {e.length > 0 && <span style="display:flex;gap:4px;font-size:12px;font-weight:800"><span class="k-ma" style="border-radius:8px;padding:0 6px">+{pp}</span><span class="k-re" style="border-radius:8px;padding:0 6px">−{qn}</span></span>}
               <span class="st"><Icon d={ST[v][1]} size={13} sw={2.8} />{ST[v][0]}</span></button>; }} />
           <div style="display:flex;gap:8px"><button class="btn alt sm press grow" onClick={() => setSeatS(true)}>ترتيب المقاعد</button><button class="btn alt sm press grow" onClick={() => setFol(true)}>+ متابعة لطالب</button></div>
