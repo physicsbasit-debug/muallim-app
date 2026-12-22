@@ -145,7 +145,7 @@ function Today({ go, settings, notify }) {
 /* ---------------- Classes + import ---------------- */
 function Classes({ go, notify }) {
   const classes = useLive(async () => { const cs = (await db.classes.toArray()).sort(byName); for (const c of cs) { c.n = await db.students.where('classId').equals(c.id).count(); c.last = await lastAttendance(c.id); } return cs; }, [], []);
-  const [preview, setPreview] = useState(null); const [del, setDel] = useState(null); const [adding, setAdding] = useState(null); const [nm, setNm] = useState('');
+  const [preview, setPreview] = useState(null); const [del, setDel] = useState(null); const [adding, setAdding] = useState(null); const [nm, setNm] = useState(''); const [lst, setLst] = useState(null);
   const fileRef = useRef();
   async function onFile(e) {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -183,10 +183,13 @@ function Classes({ go, notify }) {
           {c.last != null && <Ring pct={c.last} color="var(--cc)" label="حضور آخر حصة" />}</div>
         <button class="btn acc sm press" onClick={() => go('session', { classId: c.id })}><Icon d={P.play} size={18} /> ابدأ حصة</button>
         {adding === c.id ? <div class="row"><label class="field grow" style="min-height:52px"><input aria-label="اسم الطالب" placeholder="اسم الطالب" value={nm} onInput={(e) => setNm(e.target.value)} /></label><button class="btn sm press" onClick={() => addStudent(c)}>إضافة</button></div>
-          : <div class="row"><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + clsLbl(c.name)} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
+          : <div class="row"><button class="btn alt sm press grow" disabled={!c.n} onClick={async () => setLst({ c, st: await db.students.where('classId').equals(c.id).sortBy('id') })}>الطلاب</button><button class="btn alt sm press grow" onClick={() => { setAdding(c.id); setNm(''); }}>إضافة طالب</button><button class="iconbtn press" aria-label={'حذف الشعبة ' + clsLbl(c.name)} onClick={() => setDel(c)} style="color:var(--re-f)"><Icon d={P.trash} /></button></div>}
       </div>)}
       {classes.length === 0 && <p class="muted">لا شعب بعد. الملف يكفي أن يحوي عمودًا باسم «الاسم»، ويمكن إضافة عمود «الشعبة» لاستيراد عدة شعب معًا.</p>}
     </div>
+    {lst && <Sheet onClose={() => setLst(null)}><h2 class="h2">طلاب الشعبة {clsLbl(lst.c.name)}</h2><div class="muted" style="margin:0">اضغط اسم الطالب لفتح ملفه وتعديل بياناته.</div>
+      {lst.st.map((x) => <button key={x.id} class="card press" onClick={() => go('student', { id: x.id, back: 'classes' })} style="flex-direction:row;align-items:center;text-align:start;padding:8px 14px"><Avatar name={x.name} id={x.id} size={38} /><span class="grow" style="font-weight:700">{x.name}</span></button>)}
+      <button class="btn alt sm press" onClick={() => setLst(null)}>إغلاق</button></Sheet>}
     {preview && <Sheet onClose={() => setPreview(null)}><h2 class="h2">تأكيد الاستيراد</h2><p class="muted" style="margin:0">راجع الأسماء قبل الإضافة. يمكنك تعديل اسم الشعبة.</p>
       {preview.map((c, i) => <div key={i} class="card"><label class="field" style="min-height:52px"><input aria-label="اسم الشعبة" value={clsLbl(c.name)} onInput={(e) => { const p = preview.slice(); p[i] = { ...c, name: unLbl(e.target.value) }; setPreview(p); }} /></label>
         <div class="muted">{cnt(c.students.length)}: {c.students.slice(0, 4).map(short).join('، ')}{c.students.length > 4 ? '…' : ''}</div></div>)}
@@ -750,8 +753,41 @@ async function shareImage(blob, name, notify) {
   try { const file = new File([blob], name, { type: 'image/png' }); if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
   download(blob, name); notify('نُزّلت البطاقة');
 }
+// a move keeps attendance and evaluations; marks follow only into assessments of the same title and maximum in the new class
+async function movePlan(st, toId) {
+  const from = await db.assessments.where('classId').equals(st.classId).toArray(); const to = await db.assessments.where('classId').equals(toId).toArray();
+  const sc = await db.scores.where('studentId').equals(st.id).toArray(); const go = [], stay = [];
+  from.forEach((a) => { const x = sc.find((q) => q.assessmentId === a.id); if (!x) return; const t = to.find((b) => norm(b.title) === norm(a.title) && b.max === a.max); if (t) go.push({ x, t }); else stay.push(a.title); });
+  return { go, stay };
+}
+function StudentEdit({ st, close, notify, gone }) {
+  const classes = useLive(async () => (await db.classes.toArray()).sort(byName), [], []); const [nm, setNm] = useState(st.name); const [cid, setCid] = useState(st.classId); const [del, setDel] = useState(false); const [stay, setStay] = useState([]);
+  const n = nm.replace(/\s+/g, ' ').trim(); const moved = cid !== st.classId;
+  useEffect(() => { let off = false; setStay([]); if (moved) movePlan(st, cid).then((p) => { if (!off) setStay(p.stay); }); return () => { off = true; }; }, [cid]);
+  async function save() {
+    if (n.length < 2) { notify('اكتب اسم الطالب'); return; }
+    if ((await db.students.where('classId').equals(cid).toArray()).some((x) => x.id !== st.id && norm(x.name) === norm(n))) { notify('يوجد طالب بهذا الاسم في الشعبة'); return; }
+    await db.transaction('rw', db.students, db.assessments, db.scores, async () => {
+      if (moved) for (const { x, t } of (await movePlan(st, cid)).go) { await db.scores.where('[assessmentId+studentId]').equals([t.id, st.id]).delete(); await db.scores.update(x.id, { assessmentId: t.id }); }
+      await db.students.update(st.id, { name: n, classId: cid });
+    }); notify(moved ? 'نُقل الطالب' : 'حُفظ التعديل'); close();
+  }
+  async function remove() {
+    await db.transaction('rw', db.students, db.attendance, db.evals, db.scores, db.submissions, async () => {
+      for (const t of [db.attendance, db.evals, db.scores, db.submissions]) await t.where('studentId').equals(st.id).delete(); await db.students.delete(st.id);
+    }); notify('حُذف الطالب'); gone();
+  }
+  if (del) return <Sheet onClose={close}><h2 class="h2">حذف {st.name}؟</h2><p class="muted" style="margin:0">سيُحذف حضوره وتقييماته ودرجاته من هذا الهاتف، ولا يمكن التراجع.</p>
+    <button class="btn press" style="background:var(--re-f);color:#fff" onClick={remove}>نعم، احذف</button><button class="btn alt sm press" onClick={() => setDel(false)}>إلغاء</button></Sheet>;
+  return <Sheet onClose={close}><h2 class="h2">تعديل بيانات الطالب</h2>
+    <label class="field"><input aria-label="اسم الطالب" value={nm} onInput={(e) => setNm(e.target.value)} /></label>
+    <label class="row" style="gap:10px"><span class="grow" style="font-weight:700">الشعبة</span><select aria-label="شعبة الطالب" value={String(cid)} onChange={(e) => setCid(+e.target.value)}>{classes.map((c) => <option key={c.id} value={c.id}>{clsLbl(c.name)}</option>)}</select></label>
+    {moved && <div class="muted" style="margin:0;font-size:14px">ينتقل معه سجل حضوره وتقييماته، ودرجاته في التقويمات المشتركة بين الشعبتين.{stay.length > 0 && <b style="color:var(--re-f)"> لن تظهر درجاته في: {stay.join('، ')}، لأن الشعبة الجديدة ليس فيها تقويم بالعنوان والدرجة الكبرى نفسيهما.</b>}</div>}
+    <button class="btn press" disabled={n.length < 2 || (!moved && n === st.name)} onClick={save}>{moved ? 'حفظ ونقل' : 'حفظ'}</button>
+    <button class="btn alt sm press" style="color:var(--re-f)" onClick={() => setDel(true)}>حذف الطالب</button></Sheet>;
+}
 function Student({ id, go, notify, back }) {
-  const [rep, setRep] = useState(null);
+  const [rep, setRep] = useState(null); const [ed, setEd] = useState(false);
   const d = useLive(async () => {
     const st = await db.students.get(id); if (!st) return null; const cls = await db.classes.get(st.classId);
     const att = await db.attendance.where('studentId').equals(id).toArray(); const evs = (await db.evals.where('studentId').equals(id).toArray()).sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -772,12 +808,14 @@ function Student({ id, go, notify, back }) {
       <div class="muted" style="margin-top:-8px">{att.length ? 'من ' + att.length + ' حصة محفوظة' : 'لا حصص محفوظة بعد'}</div>
       <div style="display:flex;gap:8px"><div class="stat k-ma"><b>{np}</b><span>تقييم إيجابي</span></div><div class="stat k-re"><b>{nn}</b><span>تقييم سلبي</span></div></div>
       <button class="btn press" onClick={() => setRep('teacher')}><Icon d={P.doc} size={22} /><span>إعداد تقرير</span></button>
+      <button class="btn alt sm press" onClick={() => setEd(true)}>تعديل الاسم أو الشعبة</button>
       <section class="card"><h2 class="h2">سجل التقييمات</h2>
         {evs.length === 0 ? <span class="muted">لا تقييمات بعد. تُسجَّل من شاشة الحصة.</span> : evs.slice(0, 30).map((e) => <div key={e.id} class="row" style="min-height:48px;border-bottom:1px solid var(--ln)">
           <span class={'chip ' + (e.type === 'p' ? 'k-ma' : 'k-re')}><b aria-hidden="true">{e.type === 'p' ? '+' : '−'}</b>{e.type === 'p' ? 'إيجابي' : 'سلبي'}</span>
           <div class="grow"><div style="font-weight:700">{e.label}</div><div class="muted" style="font-size:13px">{e.date}</div></div>
           <button class="iconbtn press" aria-label={'حذف تقييم ' + e.label} onClick={async () => { await db.evals.delete(e.id); notify('حُذف التقييم'); }}><Icon d={P.trash} size={20} /></button></div>)}</section>
     </div>
+    {ed && <StudentEdit st={st} close={() => setEd(false)} notify={notify} gone={() => go(back || 'search')} />}
     {rep && <Sheet onClose={() => setRep(null)}><h2 class="h2">تقرير {short(st.name)}</h2>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={rep === 'teacher'} onClick={() => setRep('teacher')}>تقرير للمعلم</button><button aria-pressed={rep === 'parent'} onClick={() => setRep('parent')}>رسالة لولي الأمر</button></div>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button aria-pressed={gender === 'm'} onClick={() => setSetting('gender', 'm')}>طالب</button><button aria-pressed={gender === 'f'} onClick={() => setSetting('gender', 'f')}>طالبة</button></div>
