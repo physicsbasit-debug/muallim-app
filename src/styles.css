@@ -381,3 +381,7 @@ b,strong,h1,h2,button,.btn{font-weight:700}
 .room.rows .rbg{grid-auto-rows:68px}.room.rows .rbg:has(.sc){grid-auto-rows:44px}.room.rows .seat .nm.lng,.room.rows .sc .lng{font-size:9.5px;letter-spacing:-.2px}
 .noseat{border-color:var(--cb)}.sc:not(.on){border-color:var(--qt)}.room.u .sc{min-height:38px}.stray{flex-shrink:0;max-height:28vh;z-index:2}
 .stray{margin-inline:-14px;padding-inline:14px}.room .sc{padding:0;scroll-margin:12px 0 32vh}
+/* U layout: every desk has the same size (a fifth of the width); the middle desks sit on every second row */
+.room.u .rmain{justify-content:space-between;gap:0}.room.u .rmain>.rb{flex:none!important;width:calc((100% - 16px)/5)}.room.u .rmain>.rb:nth-child(2){width:calc((100% - 16px)/5*2 + 4px)}
+.room.u .rbg{grid-auto-rows:70px;align-content:space-between}.room.u .rbg:has(.sc){grid-auto-rows:42px}.room.u .sc{min-height:0}.room.u .seat{min-height:0}.room.u .seat .nm{font-size:12px}.room.u .seat .nm.lng{font-size:11px}
+.stray{bottom:calc(-20px - env(safe-area-inset-bottom));padding-bottom:calc(20px + env(safe-area-inset-bottom));max-height:32vh}
